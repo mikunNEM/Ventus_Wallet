@@ -103,6 +103,18 @@ function dispAmount(amount, divisibility) {
 }
 
 
+// 外部から来た文字列（取引メッセージ・外部API）をHTMLに埋め込むためのエスケープ
+function escapeHtml(value) {
+    return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+// 画像URLは http(s) の絶対URLだけを許可する。それ以外は空文字
+function safeImageUrl(value) {
+    try {
+        const url = new URL(value);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+    } catch { return ''; }
+}
+
 // null安全なHTML設定ヘルパー
 function setHTML(id, html) {
     const el = document.getElementById(id);
@@ -135,7 +147,7 @@ async function Onclick_Decryption(senderPubKey, encryptedHex) {
         const decrypted = await window.SSS.requestSignDecription();
         Swal.fire({
             html: `復号化メッセージ<br>< Decrypted Message ><br><br>
-                   <p style="font-size: 24px;"><font color="blue">${decrypted}</font></p>`
+                   <p style="font-size: 24px;"><font color="blue">${escapeHtml(decrypted)}</font></p>`
         });
     } catch (e) {
         console.error('[Onclick_Decryption] error:', e);
@@ -1157,7 +1169,7 @@ async function _fetchNftImage(mosaicIdHex, container) {
             if (data && data[0] && data[0][7]) {
                 const wrap = document.createElement('div');
                 wrap.style.cssText = 'text-align:center;margin-top:10px;';
-                wrap.innerHTML = `<a class="btn-style-link" href="https://mosaic-center.net/" target="_blank">Mosaic Center</a><br><br><a href="https://symbol.fyi/mosaics/${mosaicIdHex}" target="_blank" style="display:inline-block;width:200px;"><img class="mosaic_img" src="${data[0][7]}" width="200"></a>`;
+                wrap.innerHTML = `<a class="btn-style-link" href="https://mosaic-center.net/" target="_blank">Mosaic Center</a><br><br><a href="https://symbol.fyi/mosaics/${mosaicIdHex}" target="_blank" style="display:inline-block;width:200px;"><img class="mosaic_img" src="${escapeHtml(safeImageUrl(data[0][7]))}" width="200"></a>`;
                 container.appendChild(wrap);
                 found = true;
             }
@@ -1379,7 +1391,7 @@ async function showTransactions(activeAddress, pageNumber) {
                 decBtn.onclick = () => Onclick_Decryption(senderPubKey, msgHex);
                 card.appendChild(decBtn);
             } else if (text) {
-                card.insertAdjacentHTML('beforeend', `<div style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${text}</div>`);
+                card.insertAdjacentHTML('beforeend', `<div style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${escapeHtml(text)}</div>`);
             }
         }
 
@@ -1546,7 +1558,7 @@ async function showTransactions(activeAddress, pageNumber) {
 
             // アコーディオン外：重複排除メッセージ
             for (const msg of messages) {
-                card.insertAdjacentHTML('beforeend', `<div style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${msg}</div>`);
+                card.insertAdjacentHTML('beforeend', `<div style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${escapeHtml(msg)}</div>`);
             }
         }
 
@@ -4367,7 +4379,7 @@ async function holder_list() {
                             <a class="btn-style-link" href="https://mosaic-center.net/" target="_blank">Mosaic Center</a>
                             <br><br>
                             <a href="${EXPLORER}/mosaics/${mosaicId}" target="_blank" style="display:inline-block;width:200px;">
-                                <img class="mosaic_img" src="${imgData[0][7]}" width="200" style="border-radius:8px;box-shadow:0 2px 8px #0003;">
+                                <img class="mosaic_img" src="${escapeHtml(safeImageUrl(imgData[0][7]))}" width="200" style="border-radius:8px;box-shadow:0 2px 8px #0003;">
                             </a>
                         </div>`;
                 }

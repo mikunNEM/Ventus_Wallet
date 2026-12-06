@@ -1226,6 +1226,18 @@
     // Mosaic Center
     // ─────────────────────────────────────────────────────────────────────────────
 
+    // 外部から来た文字列（取引メッセージ・外部API）をHTMLに埋め込むためのエスケープ
+    function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+    // 画像URLは http(s) の絶対URLだけを許可する。それ以外は空文字
+    function safeImageUrl(value) {
+        try {
+            const url = new URL(value);
+            return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+        } catch { return ''; }
+    }
+
     async function mosaicCenter(mosaicIdHex, dom_mosaic_img) {
       try {
         // Mosaic Center への問い合わせは SDK 非依存の plain fetch のため変更なし
@@ -1250,10 +1262,10 @@
           dom_mosaic_img.innerHTML = `<br><div style="text-align: center"><a class="btn-style-link" href="https://mosaic-center.net/" target="_blank">Mosaic Center</a></div>
             <br><br>
             <a href="https://symbol.fyi/mosaics/${mosaicIdHex}" target="_blank" width="200">
-              <img class="mosaic_img" src=${data[0][7]} width="200">
+              <img class="mosaic_img" src="${escapeHtml(safeImageUrl(data[0][7]))}" width="200">
             </a>
             <br>
-            <a style="color: #1e90ff"><small>${nameLabel}</small></a>
+            <a style="color: #1e90ff"><small>${escapeHtml(nameLabel)}</small></a>
             <br><br>`;
 
         }
