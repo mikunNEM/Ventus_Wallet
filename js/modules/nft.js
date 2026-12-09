@@ -480,7 +480,7 @@ export async function comsaNFT(mosaicIdHex, dom) {
     try {
         // ── キャッシュチェック ──────────────────────────────────────────────────
         const cached10 = await nftCacheGet(`comsa10_${mosaicIdHex}`);
-        const cached11 = await nftCacheGet(`comsa11_${mosaicIdHex}`);
+        const cached11 = await nftCacheGet(`comsa11v2_${mosaicIdHex}`);
         const cachedComsa = cached10 ?? cached11;
         if (cachedComsa) {
             dom.innerHTML = `<br><div style="text-align: center;color: yellow;"><a class="btn-style-link_3" href="https://explorer.comsa.io/mosaic/${mosaicIdHex}" target="_blank">COMSA < UNIQUE ></a></div><br>`;
@@ -543,11 +543,11 @@ export async function comsaNFT(mosaicIdHex, dom) {
                 let isSkip = true;
                 for (const inner of inners) {
                     if (isSkip) { isSkip = false; continue; }
-                    nftData += inner.transaction.message.slice(2); // '00' 型バイトを除去
+                    nftData += inner.transaction.message; // 型バイトは無い（先頭を削ると画像が壊れる）
                 }
             }
             const finalUrl11 = dataType + hexToBase64(nftData);
-            await nftCacheSet(`comsa11_${mosaicIdHex}`, finalUrl11);
+            await nftCacheSet(`comsa11v2_${mosaicIdHex}`, finalUrl11);
             dom.innerHTML = `<br><div style="text-align: center;color: yellow;"><a class="btn-style-link_3" href="https://explorer.comsa.io/mosaic/${mosaicIdHex}" target="_blank">COMSA < UNIQUE ></a></div><br>`;
             renderMedia(finalUrl11, mosaicIdHex, dom);
         }

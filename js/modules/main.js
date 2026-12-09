@@ -544,7 +544,7 @@ async function initAccountDisplay(accountData) {
         const cached =
             await nftCacheGet(`nftdrive_${id}`) ??
             await nftCacheGet(`comsa10_${id}`) ??
-            await nftCacheGet(`comsa11_${id}`) ??
+            await nftCacheGet(`comsa11v2_${id}`) ??
             await nftCacheGet(`comsancft_${id}`) ??
             await nftCacheGet(`ukraine_${id}`) ??
             await nftCacheGet(`${MOSAIC_CENTER_CACHE_PREFIX}${id}`);
@@ -560,7 +560,7 @@ async function initAccountDisplay(accountData) {
         try {
             const probe = document.createElement('div');
             await comsaNFT(mosaicIdHex, probe);
-            const v = (await nftCacheGet(`comsa10_${id}`)) ?? (await nftCacheGet(`comsa11_${id}`));
+            const v = (await nftCacheGet(`comsa10_${id}`)) ?? (await nftCacheGet(`comsa11v2_${id}`));
             if (v) return v;
         } catch { }
         try {

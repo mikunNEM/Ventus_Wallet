@@ -1391,7 +1391,7 @@
       try {
         // ── キャッシュチェック ──────────────────────────────────────────────────
         const cached10 = await nftCacheGet(`comsa10_${mosaicIdHex}`);
-        const cached11 = await nftCacheGet(`comsa11_${mosaicIdHex}`);
+        const cached11 = await nftCacheGet(`comsa11v2_${mosaicIdHex}`);
         const cachedComsa = cached10 ?? cached11;
         if (cachedComsa) {
           dom.innerHTML = `<br><a class="btn-style-link_3" href="https://explorer.comsa.io/mosaic/${mosaicIdHex}" target="_blank">COMSA < UNIQUE ></a><br><br>`;
@@ -1467,13 +1467,12 @@
             let isSkip = true;
             for (const inner of inners) {
               if (isSkip) { isSkip = false; continue; }
-              // v3: message には型バイト '00' (2 hex文字) が先頭に付く
-              // hexToBase64 でバイナリ変換する前に除去する
-              nftData += inner.transaction.message.slice(2);
+              // COMSA 1.1 のメッセージは型バイト無しのバイナリそのまま（先頭を削ると画像が壊れる）
+              nftData += inner.transaction.message;
             }
           }
           const finalUrl11 = dataType + hexToBase64(nftData);
-          await nftCacheSet(`comsa11_${mosaicIdHex}`, finalUrl11);
+          await nftCacheSet(`comsa11v2_${mosaicIdHex}`, finalUrl11);
           dom.innerHTML = `<br><a class="btn-style-link_3" href="https://explorer.comsa.io/mosaic/${mosaicIdHex}" target="_blank">COMSA < UNIQUE ></a><br><br>`;
           renderMedia(finalUrl11, mosaicIdHex, dom);
         }
