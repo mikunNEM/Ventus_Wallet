@@ -298,6 +298,15 @@ export async function searchAddressResolutionStatements(params) {
 }
 
 /**
+ * モザイクの別名（ネームスペースID）が、そのブロックで何のモザイクだったかの記録を取得する
+ * @param {object} params - { height, pageSize, ... }
+ */
+export async function searchMosaicResolutionStatements(params) {
+    const q = new URLSearchParams(params);
+    return fetchJson(new URL(`/statements/resolutions/mosaic?${q}`, NODE));
+}
+
+/**
  * ブロックのレシートを取得する
  * @param {number|string} height
  */

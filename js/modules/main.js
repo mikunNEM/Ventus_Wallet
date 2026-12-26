@@ -61,6 +61,33 @@ async function primeMosaicCache(mosaicIds) {
     }
 }
 
+// モザイクは別名（ネームスペースID）のまま記録されることがある。IDの最上位ビットが立っていれば別名
+const XYM_ALIAS_ID = 'E74B99BA41F4AFEE'; // symbol.xym
+const isMosaicAlias = (id) => /^[89A-F][0-9A-F]{15}$/i.test(id ?? '');
+const _mosaicAliasCache = new Map(); // ブロック高 → その時点の対応表（別名 → モザイクID）のPromise
+
+// 別名は後から付け替えられるので、いまの対応先ではなく、そのブロックの記録から引く
+function getMosaicAliases(height) {
+    if (!_mosaicAliasCache.has(height)) {
+        const promise = searchMosaicResolutionStatements({ height, pageSize: 100 })
+            .then(res => new Map(res.data.map(({ statement }) => [statement.unresolved, statement.resolutionEntries[0].resolved])));
+        promise.catch(() => _mosaicAliasCache.delete(height)); // 失敗したら次回取り直す
+        _mosaicAliasCache.set(height, promise);
+    }
+    return _mosaicAliasCache.get(height);
+}
+
+// 取引に含まれるモザイクの別名を、実際のモザイクIDに置き換える。引けなかったものは別名のまま残す
+async function resolveMosaicAliases(mosaics, height) {
+    await Promise.all((mosaics ?? []).filter(m => isMosaicAlias(m.id)).map(async m => {
+        if (m.id.toUpperCase() === XYM_ALIAS_ID) { m.id = XYM_ID; return; }
+        try { m.id = (await getMosaicAliases(height)).get(m.id) ?? m.id; }
+        catch (e) { console.warn('[resolveMosaicAliases]', m.id, e.message); }
+    }));
+}
+
+const innerMosaics = (tx) => (tx?.transaction?.transactions ?? []).flatMap(inner => inner.transaction?.mosaics ?? []);
+
 // モザイクのサムネイルは急がないので、残高・送金フォーム・履歴の表示が終わるまで待つ
 let releaseThumbs;
 const thumbsGate = new Promise(r => { releaseThumbs = r; });
@@ -86,7 +113,7 @@ import {
     getNamespacesNames, searchNamespaces,
     searchConfirmedTransactions, searchUnconfirmedTransactions, searchPartialTransactions,
     getConfirmedTransaction, getTransactionsByIds, announceTransaction,
-    searchMetadata,
+    searchMetadata, searchMosaicResolutionStatements,
     getChainInfo, getBlockByHeight,
     symbolTimestampToDate, formatDate,
 } from './symbolApi.js';
@@ -1319,6 +1346,13 @@ function _decodeMsgPayload(msgPayload) {
     return { msgType, msgHex, text };
 }
 
+// 小数を使えないモザイクだけの転送を、NFTの転送とみなす。情報を取れないときは隠さずに出す
+async function isNftTransfer(mosaics) {
+    if (!mosaics?.length) return false;
+    const infos = await Promise.all(mosaics.map(m => getMosaicInfoCached(m.id).catch(() => null)));
+    return infos.every(info => info?.moInfo.divisibility === 0);
+}
+
 let txRenderId = 0; // 表示中に次の表示が始まったら、古い方を止める
 
 const TX_PAGE_SIZE = 15;
@@ -1385,13 +1419,17 @@ async function showTransactions(activeAddress, pageNumber) {
     const loadFullTxs = async () => {
         if (aggregates.length === 0) return;
         try {
-            for (const full of await getTransactionsByIds(aggregates.map(a => a.id))) fullTxs.set(full.meta.hash, full);
+            const fulls = await getTransactionsByIds(aggregates.map(a => a.id));
+            await Promise.all(fulls.map(full => resolveMosaicAliases(innerMosaics(full), full.meta.height)));
+            for (const full of fulls) fullTxs.set(full.meta.hash, full);
         } catch (e) { console.warn('[showTransactions] 一括取得に失敗。個別に取得します:', e.message); }
     };
-    await Promise.all([
-        loadFullTxs(),
-        primeMosaicCache(res.data.flatMap(({ transaction: t }) => t.type === 16724 ? (t.mosaics ?? []).map(m => m.id) : [])),
-    ]);
+    const transfers = res.data.filter(({ transaction: t }) => t.type === 16724);
+    const loadMosaics = async () => {
+        await Promise.all(transfers.map(({ transaction: t, meta }) => resolveMosaicAliases(t.mosaics, meta.height)));
+        await primeMosaicCache(transfers.flatMap(({ transaction: t }) => (t.mosaics ?? []).map(m => m.id)));
+    };
+    await Promise.all([loadFullTxs(), loadMosaics()]);
     if (renderId !== txRenderId) return;
     dom_txInfo.innerHTML = '';
     dom_txInfo.classList.remove('loading');
@@ -1399,7 +1437,7 @@ async function showTransactions(activeAddress, pageNumber) {
     const imageJobs = []; // NFT画像は時間がかかるので、カードを全部出してから取る
 
     const seenHashes = new Set();
-    const seenSelfTransfers = new Set(); // COMSA等: 自己送信の同一モザイク重複排除
+    const seenSelfTransfers = new Set(); // COMSA等: 自己送信の同一NFT重複排除
     for (const item of res.data) {
         const tx   = item.transaction;
         const meta = item.meta;
@@ -1420,10 +1458,10 @@ async function showTransactions(activeAddress, pageNumber) {
         const signerAddr = (_signerRaw.length === 64) ? publicKeyToAddress(_signerRaw) : hexToAddress(_signerRaw);
         const isSender   = signerAddr === activeAddress;
 
-        // COMSA等: FROM=TO の自己送信で同一モザイクIDは1件のみ表示
+        // COMSA等: FROM=TO の自己送信で同一NFTは1件のみ表示。XYMなどの送金やメッセージだけの取引は全件出す
         if (txType === 16724) {
             const recipientAddr = hexToAddress(tx.recipientAddress ?? '');
-            if (signerAddr && signerAddr === recipientAddr) {
+            if (signerAddr && signerAddr === recipientAddr && await isNftTransfer(tx.mosaics)) {
                 const mosaicKey = (tx.mosaics ?? []).map(m => m.id).sort().join(',');
                 const contentKey = `${signerAddr}|${mosaicKey}`;
                 if (seenSelfTransfers.has(contentKey)) continue;
@@ -1555,6 +1593,7 @@ async function showTransactions(activeAddress, pageNumber) {
             if (hash) {
                 try {
                     const fullTx = fullTxs.get(hash) ?? await fetchJson(new URL(`/transactions/confirmed/${hash}`, NODE));
+                    if (!fullTxs.has(hash)) await resolveMosaicAliases(innerMosaics(fullTx), meta?.height);
                     const txns = fullTx?.transaction?.transactions ?? fullTx?.transactions ?? [];
                     if (txns.length > 0) {
                         innerTxs = txns;
@@ -1834,11 +1873,10 @@ async function transferSummary(mosaics) {
     const m = mosaics?.[0];
     if (!m) return '';
     try {
-        // E74B99BA41F4AFEE は symbol.xym のネームスペースID（別名のまま届くことがある）
-        const id = m.id.toUpperCase() === 'E74B99BA41F4AFEE' ? XYM_ID : m.id;
-        const { moInfo, names } = await getMosaicInfoCached(id);
+        if (m.id.toUpperCase() === XYM_ALIAS_ID) m.id = XYM_ID; // 別名のまま届くことがある
+        const { moInfo, names } = await getMosaicInfoCached(m.id);
         const amount = (Number(m.amount) / 10 ** moInfo.divisibility).toLocaleString(undefined, { maximumFractionDigits: 6 });
-        const name = names[0]?.name ?? names[0] ?? id;
+        const name = names[0]?.name ?? names[0] ?? m.id;
         return `${amount} ${name}` + (mosaics.length > 1 ? ` ほか${mosaics.length - 1}種類` : '');
     } catch { return ''; }
 }
