@@ -44,7 +44,14 @@ export let GRACE_BLOCK = null;
 /**
  * Symbol SDK v3 を読み込む
  */
-export async function loadSDK() {
+let sdkPromise = null;
+
+export function loadSDK() {
+    return sdkPromise ??= importSDK(); // 2回呼ばれても読み込みは1回
+}
+
+async function importSDK() {
+    // バージョンを変えたら index.html の modulepreload も変える
     const sdk = await import(`https://unpkg.com/symbol-sdk@${SDK_VERSION}/dist/bundle.web.js`);
     sdkCore = sdk.core;
     sdkSymbol = sdk.symbol;
@@ -69,6 +76,7 @@ export async function initNetwork(node) {
     identifier = json.network.identifier;  // 'mainnet' or 'testnet'
     networkType = identifier === 'mainnet' ? 104 : 152;
 
+    await loadSDK();
     facade = new sdkSymbol.SymbolFacade(identifier);
 
     const cfg = networkType === 104 ? NETWORK_CONFIG.MAIN_NET : NETWORK_CONFIG.TEST_NET;

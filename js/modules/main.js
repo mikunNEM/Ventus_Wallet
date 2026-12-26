@@ -26,6 +26,45 @@ async function getMosaicInfoCached(mosaicIdHex) {
         throw e;
     }
 }
+
+// 複数のモザイク情報と名前を、2回のリクエストでまとめてキャッシュに入れる（1つずつ取ると回数制限にかかりやすい）
+async function primeMosaicCache(mosaicIds) {
+    const ids = [...new Set(mosaicIds)].filter(id => id && !_mosaicInfoCache.has(id));
+    if (ids.length === 0) return;
+    // 回数制限で拒否されたときは1秒で解けるので、少し待って1回だけやり直す
+    const retry = (request) => request().catch(async () => {
+        await new Promise(r => setTimeout(r, 1100));
+        return request();
+    });
+    const batch = Promise.all([
+        retry(() => getMosaics(ids)),
+        retry(() => getMosaicsNames(ids)).catch(() => []),
+    ])
+        .then(([infos, names]) => ({
+            infos: new Map(infos.map(e => [e.mosaic.id, e.mosaic])),
+            names: new Map((names ?? []).map(e => [e.mosaicId, e.names ?? []])),
+        }));
+    for (const id of ids) {
+        const entry = batch.then(({ infos, names }) => {
+            if (!infos.has(id)) throw new Error(`mosaic ${id} not found`);
+            return { moInfo: infos.get(id), names: names.get(id) ?? [] };
+        });
+        entry.catch(() => {}); // 使う側で処理する
+        _mosaicInfoCache.set(id, entry);
+    }
+    try {
+        const { infos } = await batch;
+        for (const id of ids) if (!infos.has(id)) _mosaicInfoCache.set(id, null);
+    } catch (e) {
+        console.warn('[primeMosaicCache] 一括取得に失敗。個別に取得します:', e.message);
+        for (const id of ids) _mosaicInfoCache.delete(id);
+    }
+}
+
+// モザイクのサムネイルは急がないので、残高・送金フォーム・履歴の表示が終わるまで待つ
+let releaseThumbs;
+const thumbsGate = new Promise(r => { releaseThumbs = r; });
+const _thumbUrlCache = new Map(); // モザイクID → サムネイルURLのPromise
 /**
  * main.js - Ventus ウォレット メインエントリポイント (Symbol SDK v3)
  *
@@ -249,20 +288,24 @@ async function getAvailableNode() {
         return undefined;
     }
 
-    // Mosaic_Viewer.html と同様に /node/health でノードの稼動状態を確認
-    // unhealthy なら次のノードを試みる
-    for (const candidate of pool) {
+    // /node/health を同時に確認し、最初に正常と答えたノード（＝いちばん速いノード）を使う
+    const checkHealth = async (candidate) => {
         const nodeUrl = new URL(candidate.endpoint).origin;
+        const healthRes = await fetch(`${nodeUrl}/node/health`, { signal: AbortSignal.timeout(5000) });
+        const health = await healthRes.json();
+        if (health.status?.apiNode !== 'up' || health.status?.db !== 'up') throw new Error(`unhealthy: ${nodeUrl}`);
+        return nodeUrl;
+    };
+    // ブロック高が最大から3ブロック以内のノードを先に試す。全滅したら残りを試す
+    const synced = pool.filter(n => n.height >= pool[0].height - 3);
+    const others = nodes.filter(n => n.isHealthy && !synced.includes(n));
+    for (const group of [synced, others]) {
         try {
-            const healthRes = await fetch(`${nodeUrl}/node/health`);
-            const health = await healthRes.json();
-            if (health.status?.apiNode === 'up' && health.status?.db === 'up') {
-                console.log('[getAvailableNode] selected:', nodeUrl, '(height:', candidate.height, ')');
-                return nodeUrl;
-            }
-            console.warn('[getAvailableNode] unhealthy, skip:', nodeUrl, health.status);
+            const nodeUrl = await Promise.any(group.map(checkHealth));
+            console.log('[getAvailableNode] selected:', nodeUrl);
+            return nodeUrl;
         } catch (e) {
-            console.warn('[getAvailableNode] health check failed, skip:', nodeUrl, e.message);
+            console.warn('[getAvailableNode] 正常なノードなし:', e.errors?.map(x => x.message));
         }
     }
 
@@ -534,15 +577,14 @@ async function initAccountDisplay(accountData) {
 
     // モザイク名を取得（NS名がある場合はNS名、なければhex ID）
     let nameMap = {}; // { id: name }
-    try {
-        const namesRes = await getMosaicsNames(mosaicIds);
-        for (const entry of (namesRes ?? [])) {
-            // names[0] はオブジェクト {name:"..."}（または文字列）どちらも対応
-            const raw = entry.names?.[0];
-            const resolved = raw ? (typeof raw === 'object' ? raw.name : raw) : null;
-            if (resolved) nameMap[entry.mosaicId.toUpperCase()] = resolved;
-        }
-    } catch { }
+    await primeMosaicCache(mosaicIds);
+    for (const id of mosaicIds) {
+        // names[0] はオブジェクト {name:"..."}（または文字列）どちらも対応
+        const entry = _mosaicInfoCache.has(id) ? await getMosaicInfoCached(id).catch(() => null) : null;
+        const raw = entry?.names[0];
+        const resolved = raw ? (typeof raw === 'object' ? raw.name : raw) : null;
+        if (resolved) nameMap[id.toUpperCase()] = resolved;
+    }
 
     // select_mosaic 配列を作る（symbol.xymを先頭に）
     const selectMosaics = mosaics.map(m => ({
@@ -754,10 +796,13 @@ async function initAccountDisplay(accountData) {
         // ── サムネイルをバックグラウンドで非同期取得 ──
         const thumbCache = new Map(); // id → url
         (async () => {
+            await thumbsGate;
             for (let i = 0; i < list.length; i++) {
                 const m = list[i];
                 try {
-                    const url = await getMosaicThumbUrl(m.id);
+                    // 送金と一括送信の2つの選択欄で同じ画像を使う
+                    if (!_thumbUrlCache.has(m.id)) _thumbUrlCache.set(m.id, getMosaicThumbUrl(m.id));
+                    const url = await _thumbUrlCache.get(m.id);
                     if (url) {
                         thumbCache.set(m.id, url);
                         // リスト項目にサムネイル反映
@@ -793,7 +838,6 @@ async function initAccountDisplay(accountData) {
                         triggerAmount.textContent = dispAmt;
                     }
                 } catch { }
-                await new Promise(r => setTimeout(r, 50));
             }
         })();
 
@@ -843,6 +887,8 @@ async function initAccountDisplay(accountData) {
 
     // ── 供給量変更・回収ダイアログ用：発行したモザイクを ownerAddress で取得 ──
 
+    // ダイアログを開くまで使わないので、送金フォームの表示を待たせない
+    (async () => {
     // accountData.mosaics は「保有」モザイクなので発行済みでも配布済みのものが漏れる。
     // /mosaics?ownerAddress= は「自分が作成した」モザイクの一覧なので正確。
     // このエンドポイントはレスポンスに flags を含むので getMosaicInfo 不要。
@@ -915,6 +961,7 @@ async function initAccountDisplay(accountData) {
     const selRev = buildSelect(document.querySelector('.revoke_select'), 'select_r', revokableMosaics);
     // セレクト変更時にリッチリストを自動更新
     if (selRev) selRev.addEventListener('change', () => { if (typeof window.holder_list === 'function') window.holder_list(); });
+    })();
 
     // 保有量・期限切れを更新する関数
     const updateHoyu = async (mosaicIdHex) => {
@@ -931,7 +978,7 @@ async function initAccountDisplay(accountData) {
 
         if (!m) return;
         try {
-            const moInfo = await getMosaicInfo(mosaicIdHex);
+            const { moInfo } = await getMosaicInfoCached(mosaicIdHex);
             const div = moInfo.divisibility;
             const dispAmt = (Number(m.amount) / 10 ** div).toLocaleString(undefined, { maximumFractionDigits: 6 });
             // トリガー内に保有量を表示（#hoyu-ryo は使用しない）
@@ -1289,7 +1336,23 @@ async function showTransactions(activeAddress, pageNumber) {
 
     const res = await fetchJson(new URL(`/transactions/confirmed?${params}`, NODE));
     if (!res || !res.data || renderId !== txRenderId) return;
+
+    // カードに必要な情報を先にまとめて取る（1件ずつ順番に取ると、件数分だけ待つことになる）
+    const aggregates = res.data.filter(({ transaction: t }) => t.type === 16705 || t.type === 16961);
+    const fullTxs = new Map(); // ハッシュ → 内部Txを含む詳細
+    const loadFullTxs = async () => {
+        if (aggregates.length === 0) return;
+        try {
+            for (const full of await getTransactionsByIds(aggregates.map(a => a.id))) fullTxs.set(full.meta.hash, full);
+        } catch (e) { console.warn('[showTransactions] 一括取得に失敗。個別に取得します:', e.message); }
+    };
+    await Promise.all([
+        loadFullTxs(),
+        primeMosaicCache(res.data.flatMap(({ transaction: t }) => t.type === 16724 ? (t.mosaics ?? []).map(m => m.id) : [])),
+    ]);
+    if (renderId !== txRenderId) return;
     dom_txInfo.innerHTML = '';
+    const imageJobs = []; // NFT画像は時間がかかるので、カードを全部出してから取る
 
     const seenHashes = new Set();
     const seenSelfTransfers = new Set(); // COMSA等: 自己送信の同一モザイク重複排除
@@ -1410,20 +1473,16 @@ async function showTransactions(activeAddress, pageNumber) {
 
                 (async () => {
                     try {
-                        const moInfo = await getMosaicInfo(mosaicIdHex);
+                        const { moInfo, names } = await getMosaicInfoCached(mosaicIdHex);
                         const dispAmt = (Number(m.amount) / 10 ** moInfo.divisibility).toLocaleString(undefined, { maximumFractionDigits: 6 });
-                        const names = (await getMosaicsNames([mosaicIdHex]).catch(() => null))?.[0]?.names ?? [];
                         const nameStr = names.length > 0 ? (typeof names[0] === 'object' ? names[0].name : names[0]) : mosaicIdHex;
                         const color = isSender ? '#e05080' : '#20c060';
                         const arrow = isSender ? '💸 ➡️' : '💰 ➡️';
                         mosaicRow.innerHTML = `<span style="color:${color};font-size:13px;font-weight:bold;">Mosaic : <big><strong>${escapeHtml(nameStr)}</strong></big></span>`;
                         amountRow.innerHTML = `<span style="color:${color};font-size:15px;">${arrow} <i><big><strong>${dispAmt}</strong></big></i></span>`;
-                        await _fetchNftImage(mosaicIdHex, card);
                     } catch { }
                 })();
-
-                // レート制限対策: 50ms待機
-                await new Promise(r => setTimeout(r, 50));
+                imageJobs.push(() => _fetchNftImage(mosaicIdHex, card));
             }
 
             // メッセージ
@@ -1451,7 +1510,7 @@ async function showTransactions(activeAddress, pageNumber) {
             // 常にハッシュで個別Txを取得し直す（embedded queryは件数が不正確なため）
             if (hash) {
                 try {
-                    const fullTx = await fetchJson(new URL(`/transactions/confirmed/${hash}`, NODE));
+                    const fullTx = fullTxs.get(hash) ?? await fetchJson(new URL(`/transactions/confirmed/${hash}`, NODE));
                     const txns = fullTx?.transaction?.transactions ?? fullTx?.transactions ?? [];
                     if (txns.length > 0) {
                         innerTxs = txns;
@@ -1595,11 +1654,9 @@ async function showTransactions(activeAddress, pageNumber) {
                 const nftArea = document.createElement('div');
                 nftArea.className = 'txh-nft-center';
                 card.appendChild(nftArea);
-                for (const mid of nftMosaicIds) {
-                    await _fetchNftImage(mid, nftArea);
-                    // NFT取得間もレート制限配慮
-                    await new Promise(r => setTimeout(r, 50));
-                }
+                imageJobs.push(async () => {
+                    for (const mid of nftMosaicIds) await _fetchNftImage(mid, nftArea);
+                });
             }
 
             // アコーディオン外：重複排除メッセージ
@@ -1654,6 +1711,13 @@ async function showTransactions(activeAddress, pageNumber) {
         if (renderId !== txRenderId) return;
         dom_txInfo.appendChild(card);
     }
+
+    // 画像は2件ずつ、上から順に。ページを切り替えたら残りはやめる
+    const runImageJobs = async () => {
+        while (imageJobs.length > 0 && renderId === txRenderId) await imageJobs.shift()().catch(() => {});
+    };
+    runImageJobs();
+    runImageJobs();
 }
 
 
@@ -1680,8 +1744,10 @@ function clearSendForm() {
 
 async function showChainInfo() {
     const chain = await getChainInfo();
-    const latestBlock = await getBlockByHeight(chain.height);
-    const finalizedBlock = await getBlockByHeight(chain.latestFinalizedBlock.height);
+    const [latestBlock, finalizedBlock] = await Promise.all([
+        getBlockByHeight(chain.height),
+        getBlockByHeight(chain.latestFinalizedBlock.height),
+    ]);
 
     setHTML('chain_height',
         `[ <a target="_blank" href="${EXPLORER}/blocks/${escapeHtml(chain.height)}">${escapeHtml(chain.height)}</a> ]　日時: ${dispTimeStamp(Number(latestBlock.timestamp), epochAdjustment)}`);
@@ -1782,14 +1848,19 @@ async function main() {
     document.getElementById('js-hamburger')?.addEventListener('click', () => nav.classList.toggle('open'));
     document.getElementById('js-black-bg')?.addEventListener('click', () => nav.classList.remove('open'));
 
+    // SDKは大きいので最初に読み始め、待つのは使う直前（initNetwork の中）にする
+    loadSDK().catch(e => console.error('[main] SDKの読み込みに失敗:', e));
+
+    // SSS拡張が window.SSS を用意するのを待つ。KeyStoneでは待たない
+    if (!window.catapult) await new Promise(r => setTimeout(r, 1000));
+
     // SSS チェック（未リンクでも return しない）
     if (typeof window.isAllowedSSS === 'function') {
         console.log('SSS_Link=', window.isAllowedSSS());
         window.requestSSS?.(); // リンクダイアログを要求
     }
 
-    // SDK + ノード初期化（SSS link 状態に関わらず実行）
-    await loadSDK();
+    // ノード初期化（SSS link 状態に関わらず実行）
     await setupKeyStone(); // KeyStone内では window.SSS を用意する（ノード選択がアドレスを見る）
     const node = await getAvailableNode();
     await initNetwork(node);
@@ -1856,71 +1927,6 @@ async function main() {
         return;
     }
 
-    // アカウント情報取得
-    const accountData = await getAccountInfo(activeAddress);
-    await initAccountDisplay(accountData);
-
-    // チェーン情報取得
-    await showChainInfo();
-
-    // Tx History 表示（ページ変更は index.html の onchange="select_Page()" で処理）
-    await showTransactions(activeAddress, 1);
-
-    // ハーベスト表示
-    loadHarvestStatus(activeAddress);        // 委任ノード・ステータス表示（非同期・並行）
-    // ハーベスト履歴ページ番号をリセット（ポップアップ初期表示）
-    harvestPageNumber = 0;
-    // テーブルをクリア（ポップアップ再表示時に重複しないよう）
-    const harvestTbody = document.querySelector('#harvest tbody, #harvest');
-    if (harvestTbody) {
-        // thead以外の行を削除
-        [...harvestTbody.querySelectorAll('tr')].forEach(tr => {
-            if (!tr.closest('thead')) tr.remove();
-        });
-    }
-    // さらに読み込むボタンを再表示
-    document.getElementById('harvests_footer')?.style.removeProperty('display');
-    await getHarvests(15, activeAddress);
-    // onclick で上書き（addEventListener では毎回追加されて二重実行になる）
-    const moreBtn = document.getElementById('harvests_more');
-    if (moreBtn) moreBtn.onclick = () => getHarvests(15, activeAddress);
-
-    // WebSocket 接続
-    connectWebSocket(
-        activeAddress,
-        (tx) => {
-            const audio2 = new Audio('./src/ding2.ogg');
-            audio2.currentTime = 0;
-            audio2.play();
-            const popup = document.getElementById('popup');
-            if (popup) popup.classList.remove('is-show');
-            const audioVentus = new Audio('./src/ventus.mp3');
-            audioVentus.play();
-            // 自分が送った転送以外のTx（モザイク作成・一括送信など）は、変わる画面が多いので従来どおりリロード
-            const isOwnTx = tx.transaction?.signerPublicKey?.toUpperCase() === window.SSS.activePublicKey.toUpperCase();
-            notifyConfirmed(tx, isOwnTx);
-            if (isOwnTx && tx.transaction.type !== 0x4154) {
-                // Bonded TX が pending中はリロードしない（リロードすると partialAdded が消える）
-                if (!sessionStorage.getItem('_pendingBondedPayload')) {
-                    setTimeout(() => location.reload(), 5000);
-                }
-                return;
-            }
-            // 送信済みの内容がフォームに残っていれば消す（二重送信の防止）。次の入力を始めていたら触らない
-            if (isOwnTx && sentForm !== null && sentForm === sendFormValues()) clearSendForm();
-            if (isOwnTx) sentForm = null;
-            scheduleRefresh(activeAddress, tx.meta?.hash);
-        },
-        (tx) => {
-            const audio1 = new Audio('./src/ding.ogg');
-            audio1.currentTime = 0;
-            audio1.play();
-            const popup = document.getElementById('popup');
-            if (popup) popup.classList.add('is-show');
-        },
-        (tx) => handlePartialTx(tx, activeAddress, XYM_ID)
-    );
-
     // グローバル関数として公開（HTML の onclick から呼び出せるように）
     window.Onclick_Copy = Onclick_Copy;
     window.transaction_info = transaction_info;
@@ -1967,9 +1973,74 @@ async function main() {
     window.updateSupplyPlaceholder = () => updateSupplyPlaceholder();
     window.formatSupplyAmountInput = () => formatSupplyAmountInput();
 
-    // マルチシグ関連初期化
-    // initMsigAddButton は未実装（将来実装予定）
-    await updateMsigBadge(activeAddress);
+    // WebSocket 接続
+    connectWebSocket(
+        activeAddress,
+        (tx) => {
+            const audio2 = new Audio('./src/ding2.ogg');
+            audio2.currentTime = 0;
+            audio2.play();
+            const popup = document.getElementById('popup');
+            if (popup) popup.classList.remove('is-show');
+            const audioVentus = new Audio('./src/ventus.mp3');
+            audioVentus.play();
+            // 自分が送った転送以外のTx（モザイク作成・一括送信など）は、変わる画面が多いので従来どおりリロード
+            const isOwnTx = tx.transaction?.signerPublicKey?.toUpperCase() === window.SSS.activePublicKey.toUpperCase();
+            notifyConfirmed(tx, isOwnTx);
+            if (isOwnTx && tx.transaction.type !== 0x4154) {
+                // Bonded TX が pending中はリロードしない（リロードすると partialAdded が消える）
+                if (!sessionStorage.getItem('_pendingBondedPayload')) {
+                    setTimeout(() => location.reload(), 5000);
+                }
+                return;
+            }
+            // 送信済みの内容がフォームに残っていれば消す（二重送信の防止）。次の入力を始めていたら触らない
+            if (isOwnTx && sentForm !== null && sentForm === sendFormValues()) clearSendForm();
+            if (isOwnTx) sentForm = null;
+            scheduleRefresh(activeAddress, tx.meta?.hash);
+        },
+        (tx) => {
+            const audio1 = new Audio('./src/ding.ogg');
+            audio1.currentTime = 0;
+            audio1.play();
+            const popup = document.getElementById('popup');
+            if (popup) popup.classList.add('is-show');
+        },
+        (tx) => handlePartialTx(tx, activeAddress, XYM_ID)
+    );
+
+    // ① 急ぐもの: 残高と送金フォーム・取引履歴・チェーン情報・アカウント種別を同時に読む
+    const failed = (name) => (e) => console.error(`[main] ${name}の読み込みに失敗:`, e);
+    const account = getAccountInfo(activeAddress).then(initAccountDisplay).catch(failed('アカウント'));
+    refreshQueue = account; // 読み込み中に承認が届いたら、終わってから更新する
+    showChainInfo().catch(failed('チェーン情報'));
+    updateMsigBadge(activeAddress);
+    // ページ変更は index.html の onchange="select_Page()" で処理
+    await Promise.all([account, showTransactions(activeAddress, 1).catch(failed('取引履歴'))]);
+
+    // ② あとでよいもの: ダイアログの中身とサムネイル
+    const loadHarvests = async () => {
+        // ハーベスト表示
+        loadHarvestStatus(activeAddress);        // 委任ノード・ステータス表示（非同期・並行）
+        // ハーベスト履歴ページ番号をリセット（ポップアップ初期表示）
+        harvestPageNumber = 0;
+        // テーブルをクリア（ポップアップ再表示時に重複しないよう）
+        const harvestTbody = document.querySelector('#harvest tbody, #harvest');
+        if (harvestTbody) {
+            // thead以外の行を削除
+            [...harvestTbody.querySelectorAll('tr')].forEach(tr => {
+                if (!tr.closest('thead')) tr.remove();
+            });
+        }
+        // さらに読み込むボタンを再表示
+        document.getElementById('harvests_footer')?.style.removeProperty('display');
+        await getHarvests(15, activeAddress);
+        // onclick で上書き（addEventListener では毎回追加されて二重実行になる）
+        const moreBtn = document.getElementById('harvests_more');
+        if (moreBtn) moreBtn.onclick = () => getHarvests(15, activeAddress);
+    };
+
+    loadHarvests().catch(failed('ハーベスト')).then(releaseThumbs);
     await loadMsigPanelInfo();
 
     // ─── 起動時: リロード後の pending Bonded TX を確認して announce ───
@@ -2055,6 +2126,7 @@ async function initAccountAndUI() {
     window.formatSupplyAmountInput = () => formatSupplyAmountInput();
 
     console.log('[initAccountAndUI] step: window assignments done');
+    releaseThumbs();
     // initMsigAddButton は未実装（将来実装予定）
     console.log('[initAccountAndUI] step: before updateMsigBadge');
     try { await updateMsigBadge(addr); } catch(e) { console.warn('[initAccountAndUI] updateMsigBadge error:', e); }
@@ -3632,8 +3704,7 @@ window.addEventListener('SSSWindow', async () => {
     // （main() が最後まで走る）
 }, { once: true });
 
-// 1000ms 後に main() を起動（v2 の script.js と同様）
-setTimeout(() => main(), 1000);
+main();
 
 
 // =============================================================================

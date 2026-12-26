@@ -11,6 +11,19 @@ import { NODE, epochAdjustment } from './config.js';
 // 共通 fetch ヘルパー
 // ─────────────────────────────────────────────────────────────────────────────
 
+// ノードはIPごとに1秒あたりの回数を制限している（多くは60回、公式の新しい初期値は20回）。
+// 超えると 429 で拒否されるので、直近1秒の回数がこの数に達したら待つ
+const MAX_REQUESTS_PER_SEC = 12;
+const requestTimes = []; // 直近のリクエストの開始時刻（待っている分は未来の時刻）
+
+async function waitForSlot() {
+    const now = performance.now();
+    const oldest = requestTimes.length < MAX_REQUESTS_PER_SEC ? -Infinity : requestTimes.shift();
+    const startAt = Math.max(now, oldest + 1000);
+    requestTimes.push(startAt);
+    if (startAt > now) await new Promise(r => setTimeout(r, startAt - now));
+}
+
 /**
  * GET / POST リクエストを投げてJSONを返す
  * @param {string|URL} url
@@ -26,6 +39,7 @@ export async function fetchJson(url, method = 'GET', body = null) {
     if (method === 'POST' && body !== null) {
         options.body = JSON.stringify(body);
     }
+    await waitForSlot();
     const res = await fetch(url, options);
     if (!res.ok) throw new Error(`fetchJson error: ${res.status} ${url}`);
     return res.json();
@@ -63,6 +77,7 @@ export function hexToAddress(hex) {
  * @returns {Promise<any>}
  */
 export async function postJson(url, body) {
+    await waitForSlot();
     const res = await fetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json;charset=utf-8' },

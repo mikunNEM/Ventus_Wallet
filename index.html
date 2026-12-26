@@ -4,6 +4,16 @@
 <head>
   <title>Ventus Wallet (ウェンタスウォレット)</title>
 
+  <!-- 起動に必ず使うものを先に読み始める -->
+  <link rel="preconnect" href="https://nodewatch.symbol.tools" crossorigin>
+  <link rel="modulepreload" href="https://unpkg.com/symbol-sdk@3.3.1/dist/bundle.web.js">
+  <link rel="modulepreload" href="./js/modules/main.js">
+  <link rel="modulepreload" href="./js/modules/config.js">
+  <link rel="modulepreload" href="./js/modules/symbolApi.js">
+  <link rel="modulepreload" href="./js/modules/transactions.js">
+  <link rel="modulepreload" href="./js/modules/nft.js">
+  <link rel="modulepreload" href="./js/modules/keystone.js">
+
   <!-- Google tag (gtag.js) -->
   <script async src="https://www.googletagmanager.com/gtag/js?id=G-NYBR78TJ5E"></script>
   <script>
