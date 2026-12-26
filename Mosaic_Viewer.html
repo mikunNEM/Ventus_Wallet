@@ -1145,6 +1145,8 @@
         // v2: accountRepo.getAccountInfo(address).toPromise()
         // v3: GET /accounts/{address}
         const accountInfo = await getAccountInfo(addr);
+        // IDはHTMLやURLに埋め込むため、16桁の16進数以外は扱わない
+        accountInfo.mosaics = accountInfo.mosaics.filter(m => /^[0-9A-Fa-f]{16}$/.test(m.id));
         console.log('accountInfo=', accountInfo);
         console.log('account_Mosaics =', accountInfo.mosaics.length);
 
