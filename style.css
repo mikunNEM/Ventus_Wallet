@@ -4704,3 +4704,51 @@ th,td {
   display: none !important;
 }
 
+/* 承認のお知らせ（画面の上に数秒だけ出る） */
+#notice-area {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  width: calc(100% - 24px);
+  max-width: 380px;
+  z-index: 30000;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+}
+
+.notice {
+  pointer-events: auto;
+  cursor: pointer;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1.5px solid #c4b5fd;
+  background: #fff;
+  color: #333;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
+  text-align: left;
+  animation: notice-in .25s ease-out;
+}
+
+.notice-title {
+  font-size: 15px;
+  font-weight: bold;
+}
+
+.notice-detail {
+  margin-top: 2px;
+  font-size: 14px;
+  color: #2563eb;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+@keyframes notice-in {
+  from { transform: translateY(-8px); } /* 途中で止まっても読めるように、透明にはしない */
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .notice { animation: none; }
+}

@@ -67,6 +67,7 @@ import {
 } from './transactions.js';
 
 import { nftdrive, comsaNFT, comsaNCFT, ukraineNFT, nftCacheGet, nftCacheSet } from './nft.js';
+import { setupKeyStone } from './keystone.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ユーティリティ（v2から移植、SDK非依存）
@@ -78,6 +79,25 @@ function byteLengthUTF8(s) {
 
 function paddingDate0(num) {
     return (num < 10) ? '0' + num : '' + num;
+}
+
+// 入力された数量を、可分性に合わせた最小単位の整数にする
+// 可分性より細かい小数は、丸めると入力と違う数量になるのでエラーにする（例: 可分性0のモザイクに1.5）
+function toAtomicAmount(raw, divisibility, label = '') {
+    let text = String(raw).normalize('NFKC').trim() || '0';
+    // 「1E+05」のような指数表記（表計算ソフトのCSVなど）は普通の数字に直す
+    if (/e/i.test(text) && Number.isFinite(Number(text))) {
+        text = Number(text).toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 20 });
+    }
+    const match = /^(\d*)\.?(\d*)$/.exec(text);
+    if (!match || text === '.') throw new Error(`${label}数量「${raw}」は0以上の数字で入力してください。`);
+    const decimals = match[2].replace(/0+$/, '');
+    if (decimals.length > divisibility) {
+        throw new Error(`${label}数量「${raw}」は指定できません。` + (divisibility > 0
+            ? `このモザイクの小数は${divisibility}桁までです。`
+            : 'このモザイクは小数を使えません。'));
+    }
+    return BigInt((match[1] || '0') + decimals.padEnd(divisibility, '0'));
 }
 
 function dispTimeStamp(timeStampMs, epoch) {
@@ -107,6 +127,9 @@ function dispAmount(amount, divisibility) {
 function escapeHtml(value) {
     return String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
+// ノードから来たIDやハッシュは、使う前に形式を確かめる
+const isMosaicIdHex = value => typeof value === 'string' && /^[0-9A-Fa-f]{16}$/.test(value);
+const isTxHash      = value => typeof value === 'string' && /^[0-9A-Fa-f]{64}$/.test(value);
 // 画像URLは http(s) の絶対URLだけを許可する。それ以外は空文字
 function safeImageUrl(value) {
     try {
@@ -393,7 +416,7 @@ function reconstructBondedPayload(txJson) {
 
 async function handlePartialTx(txData, activeAddress, xymMosaicIdHex) {
     const hash = txData.meta?.hash;
-    if (!hash) return;
+    if (!isTxHash(hash)) return;
 
     // 起案者（自分がTXに署名済み）の場合はダイアログ不要
     const txSignerPubKey = txData.transaction?.signerPublicKey;
@@ -405,7 +428,7 @@ async function handlePartialTx(txData, activeAddress, xymMosaicIdHex) {
     const confirmed = await Swal.fire({
         title: '署名リクエスト',
         html: `<p>マルチシグトランザクションへの署名が要求されています。</p>
-           <p style="word-break:break-all; font-size:12px;">Hash: ${hash}</p>`,
+           <p style="word-break:break-all; font-size:12px;">Hash: ${escapeHtml(hash)}</p>`,
         showCancelButton: true,
         confirmButtonText: '署名する',
         cancelButtonText: 'キャンセル',
@@ -448,7 +471,7 @@ async function handlePartialTx(txData, activeAddress, xymMosaicIdHex) {
         Swal.fire('署名完了！', '連署が送信されました。', 'success');
     } catch (e) {
         console.error('[cosign]', e);
-        Swal.fire('エラー', '署名に失敗しました: ' + e.message, 'error');
+        Swal.fire({ title: 'エラー', text: '署名に失敗しました: ' + (e?.message ?? String(e)), icon: 'error' });
     }
 }
 
@@ -596,6 +619,8 @@ async function initAccountDisplay(accountData) {
     // @returns { sel, wrapper } — sel: 隠し select, wrapper: カスタムUI要素
     const buildCustomDropdown = (container, cssClass, list) => {
         if (!container) return { sel: null, wrapper: null };
+        // 作り直しの前に選んでいたモザイク（承認後の画面更新で選択を変えないため）
+        const prevValue = container.querySelector('select')?.value;
         // 既存要素をリセット
         container.innerHTML = '';
 
@@ -627,7 +652,7 @@ async function initAccountDisplay(accountData) {
         trigger.className = 'cmd-trigger';
         trigger.innerHTML = `
             <img class="cmd-trigger-thumb" />
-            <span class="cmd-trigger-name">${list[0]?.name ?? ''}</span>
+            <span class="cmd-trigger-name">${escapeHtml(list[0]?.name)}</span>
             <span class="cmd-trigger-amount"></span>
             <span class="cmd-arrow">▾</span>`;
         wrapper.appendChild(trigger);
@@ -687,7 +712,11 @@ async function initAccountDisplay(accountData) {
             e.stopPropagation();
             isOpen ? closeList() : openList();
         });
-        document.addEventListener('click', closeList);
+        const onDocumentClick = () => {
+            if (wrapper.isConnected) closeList();
+            else document.removeEventListener('click', onDocumentClick); // 作り直し前の古いUI
+        };
+        document.addEventListener('click', onDocumentClick);
 
         // ── トリガーのサムネイル更新ヘルパー ──
         const setTriggerThumb = (url) => {
@@ -785,6 +814,17 @@ async function initAccountDisplay(accountData) {
             if (sel.value.toUpperCase() === mosaicId.toUpperCase()) triggerAmount.textContent = text;
         };
 
+        if (prevValue && list.some(m => m.id === prevValue)) {
+            sel.value = prevValue;
+            wrapper._syncValue(prevValue);
+        } else if (prevValue) {
+            // 選んでいたモザイクがなくなった → 別のモザイクを同じ数量で送らないよう数量を消す
+            for (const id of ['form-amount', 'form-amount2']) {
+                const el = document.getElementById(id);
+                if (el) el.value = '';
+            }
+        }
+
         return { sel, wrapper };
     };
 
@@ -850,6 +890,7 @@ async function initAccountDisplay(accountData) {
     // 供給量変更・回収ダイアログ用セレクト（通常の <select> を使用）
     const buildSelect = (container, cssClass, list) => {
         if (!container) return null;
+        const prevValue = container.querySelector('select')?.value;
         container.querySelectorAll('select').forEach(s => s.remove());
         const sel = document.createElement('select');
         sel.classList.add(cssClass);
@@ -866,6 +907,7 @@ async function initAccountDisplay(accountData) {
             sel.appendChild(opt);
         }
         container.appendChild(sel);
+        if (list.some(m => m.id === prevValue)) sel.value = prevValue;
         return sel;
     };
     const selSup = buildSelect(document.querySelector('.select_mosaic_sup'), 'select_sup', supplyMutableMosaics);
@@ -910,8 +952,8 @@ async function initAccountDisplay(accountData) {
         } catch { }
     };
 
-    // 初期表示（先頭モザイク）
-    if (selectMosaics.length > 0) await updateHoyu(selectMosaics[0].id);
+    // 初期表示（選択中のモザイク。初回は先頭）
+    if (selectMosaics.length > 0) await updateHoyu(sel1?.value || selectMosaics[0].id);
 
     // change イベント
     const handleChange = async (e) => {
@@ -1022,9 +1064,9 @@ function showReceiptInfo(tag, height, receipt, cnt) {
     const table = document.getElementById(tag);
     if (!table) return;
     const row = document.createElement('tr');
-    row.innerHTML = `<td id="${tag}_date${height}${receipt.type}${cntStr}"></td>`
-        + `<td style="font-size:84%;">${receipt.type}</td>`
-        + `<td class="text-right">${dispAmount(receipt.amount, 6)}</td>`;
+    row.innerHTML = `<td id="${tag}_date${escapeHtml(height)}${escapeHtml(receipt.type)}${cntStr}"></td>`
+        + `<td style="font-size:84%;">${escapeHtml(receipt.type)}</td>`
+        + `<td class="text-right">${escapeHtml(dispAmount(receipt.amount, 6))}</td>`;
     table.appendChild(row);
 
     // 日時を非同期で取得して埋める
@@ -1045,7 +1087,7 @@ function showHarvestBlockRow(height, timestamp, totalFeeStr) {
     const fee  = Number(totalFeeStr ?? 0);
     row.innerHTML =
         `<td>${dispTimeStamp(Number(timestamp), epochAdjustment)}</td>`
-        + `<td style="font-size:84%;"><a target="_blank" href="${EXPLORER}/blocks/${height}">${height}</a></td>`
+        + `<td style="font-size:84%;"><a target="_blank" href="${EXPLORER}/blocks/${escapeHtml(height)}">${escapeHtml(height)}</a></td>`
         + `<td class="text-right">${dispAmount(String(fee), 6)} XYM</td>`;
     table.appendChild(row);
 }
@@ -1094,8 +1136,8 @@ async function loadHarvestStatus(address) {
 
         if (nodeEl) {
             nodeEl.innerHTML = host
-                ? `委任ノード: <b>${host}</b>`
-                : `委任ノード公開鍵: <code>${node.slice(0, 16)}…</code>`;
+                ? `委任ノード: <b>${escapeHtml(host)}</b>`
+                : `委任ノード公開鍵: <code>${escapeHtml(node.slice(0, 16))}…</code>`;
         }
 
         // ② 委任先ノードに直接アクセスして /node/unlockedaccount を確認
@@ -1152,8 +1194,9 @@ async function loadHarvestStatus(address) {
 
 // ── NFT画像をmosaic-center.netから取得してcontainerに追加するヘルパー ──
 async function _fetchNftImage(mosaicIdHex, container) {
+    if (!isMosaicIdHex(mosaicIdHex)) return;
     // XYMはスキップ
-    if (!mosaicIdHex || mosaicIdHex.toUpperCase() === '6BED913FA20223F8' || mosaicIdHex.toUpperCase() === '72C0212E67A08BCE') return;
+    if (mosaicIdHex.toUpperCase() === '6BED913FA20223F8' || mosaicIdHex.toUpperCase() === '72C0212E67A08BCE') return;
     if (XYM_ID && mosaicIdHex.toUpperCase() === XYM_ID.toUpperCase()) return;
 
     // 事前存在確認: 404ならNFT試行を全てスキップ（nftdrive等の無駄な呼び出しを防ぐ）
@@ -1229,10 +1272,12 @@ function _decodeMsgPayload(msgPayload) {
     return { msgType, msgHex, text };
 }
 
+let txRenderId = 0; // 表示中に次の表示が始まったら、古い方を止める
+
 async function showTransactions(activeAddress, pageNumber) {
     const dom_txInfo = document.getElementById('wallet-transactions');
     if (!dom_txInfo) return;
-    dom_txInfo.innerHTML = '';
+    const renderId = ++txRenderId;
 
     const params = new URLSearchParams({
         address: activeAddress,
@@ -1243,7 +1288,8 @@ async function showTransactions(activeAddress, pageNumber) {
     });
 
     const res = await fetchJson(new URL(`/transactions/confirmed?${params}`, NODE));
-    if (!res || !res.data) return;
+    if (!res || !res.data || renderId !== txRenderId) return;
+    dom_txInfo.innerHTML = '';
 
     const seenHashes = new Set();
     const seenSelfTransfers = new Set(); // COMSA等: 自己送信の同一モザイク重複排除
@@ -1332,7 +1378,7 @@ async function showTransactions(activeAddress, pageNumber) {
         const fromRow = document.createElement('div');
         fromRow.className = 'copy_container';
         fromRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;color:#2f4f4f;line-height:1.6;';
-        fromRow.innerHTML = `<span style="color:#aaa;min-width:38px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;">From</span><span style="word-break:break-all;">${signerAddr}</span><input type="image" src="src/copy.png" class="copy_bt" height="16px" id="${signerAddr}" onclick="Onclick_Copy(this, this.id);" style="flex-shrink:0;opacity:0.6;"/>`;
+        fromRow.innerHTML = `<span style="color:#aaa;min-width:38px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;">From</span><span style="word-break:break-all;">${escapeHtml(signerAddr)}</span><input type="image" src="src/copy.png" class="copy_bt" height="16px" id="${escapeHtml(signerAddr)}" onclick="Onclick_Copy(this, this.id);" style="flex-shrink:0;opacity:0.6;"/>`;
         card.appendChild(fromRow);
 
         // ══════════════════════════════════════════════════════
@@ -1343,7 +1389,7 @@ async function showTransactions(activeAddress, pageNumber) {
             const toRow = document.createElement('div');
             toRow.className = 'copy_container';
             toRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;color:#2f4f4f;line-height:1.6;';
-            toRow.innerHTML = `<span style="color:#aaa;min-width:38px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;">To</span><span style="word-break:break-all;">${recipientAddress}</span><input type="image" src="src/copy.png" class="copy_bt" height="16px" id="${recipientAddress}" onclick="Onclick_Copy(this, this.id);" style="flex-shrink:0;opacity:0.6;"/>`;
+            toRow.innerHTML = `<span style="color:#aaa;min-width:38px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;">To</span><span style="word-break:break-all;">${escapeHtml(recipientAddress)}</span><input type="image" src="src/copy.png" class="copy_bt" height="16px" id="${escapeHtml(recipientAddress)}" onclick="Onclick_Copy(this, this.id);" style="flex-shrink:0;opacity:0.6;"/>`;
             card.appendChild(toRow);
 
             const mosaics = tx.mosaics ?? [];
@@ -1370,7 +1416,7 @@ async function showTransactions(activeAddress, pageNumber) {
                         const nameStr = names.length > 0 ? (typeof names[0] === 'object' ? names[0].name : names[0]) : mosaicIdHex;
                         const color = isSender ? '#e05080' : '#20c060';
                         const arrow = isSender ? '💸 ➡️' : '💰 ➡️';
-                        mosaicRow.innerHTML = `<span style="color:${color};font-size:13px;font-weight:bold;">Mosaic : <big><strong>${nameStr}</strong></big></span>`;
+                        mosaicRow.innerHTML = `<span style="color:${color};font-size:13px;font-weight:bold;">Mosaic : <big><strong>${escapeHtml(nameStr)}</strong></big></span>`;
                         amountRow.innerHTML = `<span style="color:${color};font-size:15px;">${arrow} <i><big><strong>${dispAmt}</strong></big></i></span>`;
                         await _fetchNftImage(mosaicIdHex, card);
                     } catch { }
@@ -1478,7 +1524,7 @@ async function showTransactions(activeAddress, pageNumber) {
                         typeBadge = `<span style="background:#20c060;color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">📥 受取</span>`;
                     } else {
                         // 他人 → 他人（送信元アドレスをバッジ右に表示）
-                        typeBadge = `<span style="background:#888;color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">↔️ 他者送信</span> <span style="font-size:11px;color:#777;font-family:monospace;">${_shortAddr(itxSigner)}</span>`;
+                        typeBadge = `<span style="background:#888;color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">↔️ 他者送信</span> <span style="font-size:11px;color:#777;font-family:monospace;">${escapeHtml(_shortAddr(itxSigner))}</span>`;
                     }
                 } else {
                     // Key Link 系: LINK / UNLINK + 省略公開鍵を表示
@@ -1490,12 +1536,12 @@ async function showTransactions(activeAddress, pageNumber) {
                         // 公開鍵 → Symbolアドレスに変換して省略表示
                         const linkedAddr = linkedKey.length === 64 ? publicKeyToAddress(linkedKey) : linkedKey;
                         const shortLinked = _shortAddr(linkedAddr);
-                        typeBadge = `<span style="background:rgba(122,85,10,0.12);color:#7a550a;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${getTransactionType(itxType)}</span>`
+                        typeBadge = `<span style="background:rgba(122,85,10,0.12);color:#7a550a;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${escapeHtml(getTransactionType(itxType))}</span>`
                             + ` <span style="background:${actionClr};color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${action}</span>`
-                            + (shortLinked ? ` <span style="font-size:11px;color:#666;font-family:monospace;">${_shortAddr(itxSigner)} → ${shortLinked}</span>` : '');
+                            + (shortLinked ? ` <span style="font-size:11px;color:#666;font-family:monospace;">${escapeHtml(_shortAddr(itxSigner))} → ${escapeHtml(shortLinked)}</span>` : '');
                     } else {
                         // その他Tx: 種別名のみ
-                        typeBadge = `<span style="background:rgba(122,85,10,0.12);color:#7a550a;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${getTransactionType(itxType)}</span>`;
+                        typeBadge = `<span style="background:rgba(122,85,10,0.12);color:#7a550a;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${escapeHtml(getTransactionType(itxType))}</span>`;
                     }
                 }
 
@@ -1503,10 +1549,10 @@ async function showTransactions(activeAddress, pageNumber) {
 
                 // TRANSFER の場合のみ To + モザイクを表示（Fromは冗長なので省略）
                 if (itxType === 16724) {
-                    html += `<div style="font-size:11px;color:#888;margin-bottom:4px;">→ <span style="color:#444;font-family:monospace;font-size:11px;">${_shortAddr(itxTo)}</span></div>`;
+                    html += `<div style="font-size:11px;color:#888;margin-bottom:4px;">→ <span style="color:#444;font-family:monospace;font-size:11px;">${escapeHtml(_shortAddr(itxTo))}</span></div>`;
                     for (const m of (itx.mosaics ?? [])) {
                         const color = itxIsSend ? '#e05080' : (itxIsRecv ? '#20c060' : '#888');
-                        html += `<div data-mosaic="${m.id}" data-amount="${m.amount}" style="display:inline-block;background:rgba(0,0,0,0.06);border-radius:8px;padding:3px 10px;font-size:12px;color:${color};font-weight:bold;margin-top:2px;">⏳ 取得中…</div>`;
+                        html += `<div data-mosaic="${escapeHtml(m.id)}" data-amount="${escapeHtml(m.amount)}" style="display:inline-block;background:rgba(0,0,0,0.06);border-radius:8px;padding:3px 10px;font-size:12px;color:${color};font-weight:bold;margin-top:2px;">⏳ 取得中…</div>`;
                     }
 
                     // 暗号化メッセージ
@@ -1523,17 +1569,17 @@ async function showTransactions(activeAddress, pageNumber) {
                 if (itxType === 16724) {
                     for (const m of (itx.mosaics ?? [])) {
                         (async (mId, amt, isSend, el) => {
-                            const chip = el.querySelector(`[data-mosaic="${mId}"]`);
+                            const chip = el.querySelector(`[data-mosaic="${CSS.escape(mId)}"]`);
                             try {
                                 const { moInfo, names } = await getMosaicInfoCached(mId);
                                 const dispAmt = (Number(amt) / 10 ** moInfo.divisibility).toLocaleString(undefined, { maximumFractionDigits: 6 });
                                 const nm = names.length > 0 ? (typeof names[0] === 'object' ? names[0].name : names[0]) : mId;
                                 const color = isSend ? '#e05080' : '#20c060';
-                                if (chip) chip.innerHTML = `<span style="color:${color};"><strong>${nm}</strong>&nbsp;<span style="font-weight:normal;">${dispAmt}</span></span>`;
+                                if (chip) chip.innerHTML = `<span style="color:${color};"><strong>${escapeHtml(nm)}</strong>&nbsp;<span style="font-weight:normal;">${dispAmt}</span></span>`;
                             } catch {
                                 // 404等: モザイクIDをそのまま表示 + 数量
                                 const rawAmt = chip?.dataset?.amount ?? amt;
-                                if (chip) chip.innerHTML = `<span style="color:#999;font-size:11px;">${mId} (${rawAmt})</span>`;
+                                if (chip) chip.innerHTML = `<span style="color:#999;font-size:11px;">${escapeHtml(mId)} (${escapeHtml(rawAmt)})</span>`;
                             }
                         })(m.id, m.amount, itxIsSend, item);
                     }
@@ -1568,7 +1614,7 @@ async function showTransactions(activeAddress, pageNumber) {
         // ══════════════════════════════════════════════════════
         if (txType === 16717) {
             const label = tx.registrationType === 0 ? 'root Namespace 登録' : 'sub Namespace 登録';
-            card.insertAdjacentHTML('beforeend', `<div style="font-size:13px;color:#008b8b;margin-top:4px;">${label} : <big><strong>${tx.name}</strong></big></div>`);
+            card.insertAdjacentHTML('beforeend', `<div style="font-size:13px;color:#008b8b;margin-top:4px;">${label} : <big><strong>${escapeHtml(tx.name)}</strong></big></div>`);
         }
 
         // ══════════════════════════════════════════════════════
@@ -1578,13 +1624,13 @@ async function showTransactions(activeAddress, pageNumber) {
             const mid = tx.mosaicId;
             const dm = document.createElement('div'), da = document.createElement('div');
             card.appendChild(document.createElement('div')).innerHTML =
-                `<div class="copy_container"><font color="#2f4f4f">♻️回収先♻️ : ${tx.sourceAddress ?? ''}</font></div>`;
+                `<div class="copy_container"><font color="#2f4f4f">♻️回収先♻️ : ${escapeHtml(tx.sourceAddress)}</font></div>`;
             card.appendChild(dm); card.appendChild(da);
             (async () => {
                 try {
                     const moInfo = await getMosaicInfo(mid);
                     const dispAmt = (Number(tx.amount) / 10 ** moInfo.divisibility).toLocaleString(undefined, { maximumFractionDigits: 6 });
-                    dm.innerHTML = `<font color="#3399FF">Mosaic 回収 : <big><strong>${mid}</strong></big></font>`;
+                    dm.innerHTML = `<font color="#3399FF">Mosaic 回収 : <big><strong>${escapeHtml(mid)}</strong></big></font>`;
                     da.innerHTML = `<font color="#3399FF" size="+1">💰➡️ <i><big><strong>${dispAmt}</strong></big></i></font>`;
                 } catch { }
             })();
@@ -1595,7 +1641,7 @@ async function showTransactions(activeAddress, pageNumber) {
         // ══════════════════════════════════════════════════════
         if (txType === 16973) {
             const label = tx.action === 0 ? '減少 ⬇️' : '増加 ⬆️';
-            card.insertAdjacentHTML('beforeend', `<div style="color:#3399FF;">Mosaic : ${tx.mosaicId}<br><big><strong>${label} ${Number(tx.delta)}</strong></big></div>`);
+            card.insertAdjacentHTML('beforeend', `<div style="color:#3399FF;">Mosaic : ${escapeHtml(tx.mosaicId)}<br><big><strong>${label} ${Number(tx.delta)}</strong></big></div>`);
         }
 
         // ══════════════════════════════════════════════════════
@@ -1605,6 +1651,7 @@ async function showTransactions(activeAddress, pageNumber) {
             card.insertAdjacentHTML('beforeend', `<div style="font-size:13px;color:#888;margin-top:4px;">🔒 Hash Lock</div>`);
         }
 
+        if (renderId !== txRenderId) return;
         dom_txInfo.appendChild(card);
     }
 }
@@ -1612,6 +1659,114 @@ async function showTransactions(activeAddress, pageNumber) {
 
 
 
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 承認後の画面更新（ページはリロードしない）
+// ─────────────────────────────────────────────────────────────────────────────
+
+const SEND_FORM_IDS = ['form-addr', 'form-amount', 'form-message'];
+let sentForm = null; // 最後に送信したときのフォームの内容
+
+function sendFormValues() {
+    return JSON.stringify(SEND_FORM_IDS.map(id => document.getElementById(id)?.value ?? ''));
+}
+
+function clearSendForm() {
+    for (const id of SEND_FORM_IDS) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    }
+}
+
+async function showChainInfo() {
+    const chain = await getChainInfo();
+    const latestBlock = await getBlockByHeight(chain.height);
+    const finalizedBlock = await getBlockByHeight(chain.latestFinalizedBlock.height);
+
+    setHTML('chain_height',
+        `[ <a target="_blank" href="${EXPLORER}/blocks/${escapeHtml(chain.height)}">${escapeHtml(chain.height)}</a> ]　日時: ${dispTimeStamp(Number(latestBlock.timestamp), epochAdjustment)}`);
+    setHTML('finalized_chain_height',
+        `[ <a target="_blank" href="${EXPLORER}/blocks/${escapeHtml(chain.latestFinalizedBlock.height)}">${escapeHtml(chain.latestFinalizedBlock.height)}</a> ]　日時: ${dispTimeStamp(Number(finalizedBlock.timestamp), epochAdjustment)}`);
+}
+
+let refreshTimer = null;
+let refreshQueue = Promise.resolve();
+
+// 続けて承認されたときは1回にまとめ、前の更新が終わってから次を始める
+// 画面の上に短いお知らせを出す。入力中のダイアログや署名の確認画面は閉じない
+function showNotice(title, detail) {
+    let area = document.getElementById('notice-area');
+    if (!area) {
+        area = document.createElement('div');
+        area.id = 'notice-area';
+        area.setAttribute('role', 'status');
+        document.body.appendChild(area);
+    }
+    const notice = document.createElement('div');
+    notice.className = 'notice';
+    const titleEl = document.createElement('div');
+    titleEl.className = 'notice-title';
+    titleEl.textContent = title;
+    notice.appendChild(titleEl);
+    if (detail) {
+        const detailEl = document.createElement('div');
+        detailEl.className = 'notice-detail';
+        detailEl.textContent = detail;
+        notice.appendChild(detailEl);
+    }
+    notice.addEventListener('click', () => notice.remove());
+    setTimeout(() => notice.remove(), 6000);
+    area.appendChild(notice);
+}
+
+// 転送されたモザイクを「1.5 symbol.xym」の形にする。取得できなければ空文字
+async function transferSummary(mosaics) {
+    const m = mosaics?.[0];
+    if (!m) return '';
+    try {
+        // E74B99BA41F4AFEE は symbol.xym のネームスペースID（別名のまま届くことがある）
+        const id = m.id.toUpperCase() === 'E74B99BA41F4AFEE' ? XYM_ID : m.id;
+        const { moInfo, names } = await getMosaicInfoCached(id);
+        const amount = (Number(m.amount) / 10 ** moInfo.divisibility).toLocaleString(undefined, { maximumFractionDigits: 6 });
+        const name = names[0]?.name ?? names[0] ?? id;
+        return `${amount} ${name}` + (mosaics.length > 1 ? ` ほか${mosaics.length - 1}種類` : '');
+    } catch { return ''; }
+}
+
+const noticedHashes = new Set();
+async function notifyConfirmed(tx, isOwnTx) {
+    const hash = tx.meta?.hash;
+    if (noticedHashes.has(hash)) return; // 同じ取引が2回届いても1回だけ出す
+    if (hash) noticedHashes.add(hash);
+    if (tx.transaction?.type !== 0x4154) {
+        showNotice('✅ トランザクションが承認されました');
+        return;
+    }
+    const summary = await transferSummary(tx.transaction.mosaics);
+    showNotice(isOwnTx ? '✅ 送金が承認されました' : '📥 受け取りが承認されました', summary);
+}
+
+function scheduleRefresh(address, hash) {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => {
+        refreshQueue = refreshQueue
+            .then(() => refreshAccountView(address, hash))
+            .catch(e => console.error('[refresh] 画面の更新に失敗:', e));
+    }, 1000);
+}
+
+async function refreshAccountView(address, hash) {
+    // 通知の直後はRESTにまだ反映されていないことがあるので、取得できるまで待つ（最大10秒）
+    for (let i = 0; hash && i < 10; i++) {
+        const res = await fetch(new URL(`/transactions/confirmed/${hash}`, NODE)).catch(() => null);
+        if (res?.ok) break;
+        await new Promise(r => setTimeout(r, 1000));
+    }
+    await initAccountDisplay(await getAccountInfo(address));
+    select_Page(); // 表示中のページのまま履歴を読み直す
+    await showChainInfo();
+    await updateMsigBadge(address);
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // メイン初期化
@@ -1635,6 +1790,7 @@ async function main() {
 
     // SDK + ノード初期化（SSS link 状態に関わらず実行）
     await loadSDK();
+    await setupKeyStone(); // KeyStone内では window.SSS を用意する（ノード選択がアドレスを見る）
     const node = await getAvailableNode();
     await initNetwork(node);
 
@@ -1652,10 +1808,10 @@ async function main() {
     const dom_account_name = document.getElementById('account_name');
     if (networkType === 104) {
         dom_netType.innerHTML = `<font color="#ff00ff">< MAIN_NET ></font>`;
-        dom_account_name.innerHTML = `<font color="#ff00ff">${window.SSS?.activeName}</font>`;
+        dom_account_name.innerHTML = `<font color="#ff00ff">${escapeHtml(window.SSS?.activeName)}</font>`;
     } else if (networkType === 152) {
         dom_netType.innerHTML = `<font color="ff8c00">< TEST_NET ></font>`;
-        dom_account_name.innerHTML = `<font color="#ff8c00">${window.SSS?.activeName}</font>`;
+        dom_account_name.innerHTML = `<font color="#ff8c00">${escapeHtml(window.SSS?.activeName)}</font>`;
     }
 
     // SSSWindow が SDK より先に発火していた場合 → 今すぐアカウント初期化
@@ -1705,14 +1861,7 @@ async function main() {
     await initAccountDisplay(accountData);
 
     // チェーン情報取得
-    const chain = await getChainInfo();
-    const latestBlock = await getBlockByHeight(chain.height);
-    const finalizedBlock = await getBlockByHeight(chain.latestFinalizedBlock.height);
-
-    setHTML('chain_height',
-        `[ <a target="_blank" href="${EXPLORER}/blocks/${chain.height}">${chain.height}</a> ]　日時: ${dispTimeStamp(Number(latestBlock.timestamp), epochAdjustment)}`);
-    setHTML('finalized_chain_height',
-        `[ <a target="_blank" href="${EXPLORER}/blocks/${chain.latestFinalizedBlock.height}">${chain.latestFinalizedBlock.height}</a> ]　日時: ${dispTimeStamp(Number(finalizedBlock.timestamp), epochAdjustment)}`);
+    await showChainInfo();
 
     // Tx History 表示（ページ変更は index.html の onchange="select_Page()" で処理）
     await showTransactions(activeAddress, 1);
@@ -1747,10 +1896,20 @@ async function main() {
             if (popup) popup.classList.remove('is-show');
             const audioVentus = new Audio('./src/ventus.mp3');
             audioVentus.play();
-            // 承認検知 → Bonded TX が pending中はリロードしない（リロードすると partialAdded が消える）
-            if (!sessionStorage.getItem('_pendingBondedPayload')) {
-                setTimeout(() => location.reload(), 5000);
+            // 自分が送った転送以外のTx（モザイク作成・一括送信など）は、変わる画面が多いので従来どおりリロード
+            const isOwnTx = tx.transaction?.signerPublicKey?.toUpperCase() === window.SSS.activePublicKey.toUpperCase();
+            notifyConfirmed(tx, isOwnTx);
+            if (isOwnTx && tx.transaction.type !== 0x4154) {
+                // Bonded TX が pending中はリロードしない（リロードすると partialAdded が消える）
+                if (!sessionStorage.getItem('_pendingBondedPayload')) {
+                    setTimeout(() => location.reload(), 5000);
+                }
+                return;
             }
+            // 送信済みの内容がフォームに残っていれば消す（二重送信の防止）。次の入力を始めていたら触らない
+            if (isOwnTx && sentForm !== null && sentForm === sendFormValues()) clearSendForm();
+            if (isOwnTx) sentForm = null;
+            scheduleRefresh(activeAddress, tx.meta?.hash);
         },
         (tx) => {
             const audio1 = new Audio('./src/ding.ogg');
@@ -1851,9 +2010,9 @@ async function initAccountAndUI() {
     // ネットワーク名表示を更新
     const dom_account_name = document.getElementById('account_name');
     if (networkType === 104 && dom_account_name) {
-        dom_account_name.innerHTML = `<font color="#ff00ff">${window.SSS?.activeName}</font>`;
+        dom_account_name.innerHTML = `<font color="#ff00ff">${escapeHtml(window.SSS?.activeName)}</font>`;
     } else if (dom_account_name) {
-        dom_account_name.innerHTML = `<font color="#ff8c00">${window.SSS?.activeName}</font>`;
+        dom_account_name.innerHTML = `<font color="#ff8c00">${escapeHtml(window.SSS?.activeName)}</font>`;
     }
 
     try {
@@ -1910,7 +2069,7 @@ async function handleSSS(activeAddress) {
     // フォーム値を取得
     const toAddress = (document.getElementById('form-addr')?.value ?? '').replace(/[^A-Za-z2-7]/g, '').toUpperCase();
     const mosaicIdHex = document.querySelector('.select_m1')?.value ?? '';
-    const amountRaw = document.getElementById('form-amount')?.value ?? '';
+    const amountRaw = (document.getElementById('form-amount')?.value ?? '').normalize('NFKC').trim(); // 全角の数字も受け付ける
     const message = document.getElementById('form-message')?.value ?? '';
     const isEncrypted = document.getElementById('form-enc')?.checked ?? false;
 
@@ -1923,8 +2082,13 @@ async function handleSSS(activeAddress) {
         Swal.fire({ title: 'モザイクを選択してください。', icon: 'warning' });
         return;
     }
-    if (!amountRaw || Number(amountRaw) <= 0) {
-        Swal.fire({ title: '数量を入力してください。', icon: 'warning' });
+    // 数量0の転送（メッセージだけ送るなど）は有効。空欄は入力忘れと区別できないので止める
+    if (!amountRaw) {
+        Swal.fire({ title: '数量を入力してください。', text: 'メッセージだけを送る場合は 0 と入力してください。', icon: 'warning' });
+        return;
+    }
+    if (!(Number(amountRaw) >= 0)) {
+        Swal.fire({ title: '数量は0以上の数字で入力してください。', icon: 'warning' });
         return;
     }
     if (byteLengthUTF8(message) > 1023) {
@@ -1957,7 +2121,7 @@ async function handleSSS(activeAddress) {
             ]);
 
             const div = mo.divisibility;
-            amount = BigInt(Math.round(Number(amountRaw) * Math.pow(10, div)));
+            amount = toAtomicAmount(amountRaw, div);
 
             // [ENC] workaround: SSS Extension は type=0x01 転送を SIGN できないため、
             // 暗号化ペイロードを "[ENC]<hexPayload>" 形式の平文メッセージとして送信する
@@ -1984,13 +2148,15 @@ async function handleSSS(activeAddress) {
             // ─ 平文送信 ───────────────────────────────────────────────────────
             const mo = await getMosaicInfo(mosaicIdHex);
             const div = mo.divisibility;
-            amount = BigInt(Math.round(Number(amountRaw) * Math.pow(10, div)));
+            amount = toAtomicAmount(amountRaw, div);
         }
 
         const tx = buildTransferTx(toAddress, mosaicIdHex, amount, msgData, window.SSS.activePublicKey);
         console.log('[handleSSS] tx built. fee:', tx.fee?.value);
 
+        const formAtSend = sendFormValues();
         const signedPayload = await signAndAnnounce(tx);
+        sentForm = formAtSend;
         console.log('[handleSSS] 送信成功:', signedPayload);
         // 送信成功通知はユニコーンポップアップに任せる（Swal は二重になるため省略）
     } catch (e) {
@@ -2054,7 +2220,7 @@ async function handleSSS_agg(activeAddress) {
                 }
             }
 
-            const amount = BigInt(Math.round(Number(amountRaw) * Math.pow(10, div)));
+            const amount = toAtomicAmount(amountRaw, div, `${i + 1}行目: `);
             innerTxs.push(buildEmbeddedTransferTx(toAddress, mosaicId, amount, message, signerPubKey));
         }
 
@@ -2113,7 +2279,7 @@ async function Onclick_mosaic(activeAddress) {
 
     try {
         const signerPubKey = window.SSS.activePublicKey;
-        const supply = BigInt(Math.round(supplyAmount * Math.pow(10, divisibility)));
+        const supply = toAtomicAmount(supplyAmount, divisibility);
 
         if (supply > MAX_SUPPLY_RAW) {
             Swal.fire({ title: '供給量が上限を超えています。', text: '入力欄のプレースホルダーに表示されている数値までが上限です。', icon: 'warning' });
@@ -2158,7 +2324,7 @@ async function mosaic_supply() {
     try {
         const moInfo = await getMosaicInfo(mosaicIdHex);
         const div = moInfo.divisibility;
-        const delta = BigInt(Math.round(changeAmount * Math.pow(10, div)));
+        const delta = toAtomicAmount(changeAmount, div);
         const signerPubKey = window.SSS.activePublicKey;
 
         const tx = buildMosaicSupplyChangeTx(mosaicIdHex, delta, isIncrease ? 'increase' : 'decrease', signerPubKey);
@@ -2197,7 +2363,7 @@ async function revoke_mosaic(activeAddress) {
                 Swal.fire({ title: '回収元アドレスを入力してください。', icon: 'warning' }); return;
             }
             const moInfo = await getMosaicInfo(mosaicIdHex);
-            const amount = BigInt(Math.round(Number(amountRaw) * Math.pow(10, moInfo.divisibility)));
+            const amount = toAtomicAmount(amountRaw, moInfo.divisibility);
 
             const tx = buildMosaicRevocationTx(holderAddress, mosaicIdHex, amount, signerPubKey);
             const feeXym = Number(tx.fee.value) / 1_000_000;
@@ -2364,7 +2530,7 @@ async function load_root_namespaces() {
         area.appendChild(sel);
     } catch (e) {
         console.error('[load_root_namespaces]', e);
-        area.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${e.message}</span>`;
+        area.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${escapeHtml(e.message)}</span>`;
     }
 }
 
@@ -2422,7 +2588,7 @@ async function load_alias_namespaces() {
         container.appendChild(sel);
     } catch (e) {
         console.error('[load_alias_namespaces]', e);
-        container.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${e.message}</span>`;
+        container.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${escapeHtml(e.message)}</span>`;
     }
 }
 
@@ -2514,7 +2680,7 @@ async function alias_type_change() {
             area.appendChild(sel);
         } catch (e) {
             console.error('[alias_type_change]', e);
-            area.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${e.message}</span>`;
+            area.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${escapeHtml(e.message)}</span>`;
         }
     }
 }
@@ -2947,7 +3113,7 @@ async function handleSSS_multisig(activeAddress) {
 
     try {
         const { moInfo } = await getMosaicInfoCached(mosaicIdHex);
-        const amount = BigInt(Math.round(Number(amountRaw) * Math.pow(10, moInfo.divisibility)));
+        const amount = toAtomicAmount(amountRaw, moInfo.divisibility);
 
         // マルチシグアカウントの公開鍵と minApproval を取得
         let msigPubKey = signerPubKey;
@@ -3037,9 +3203,10 @@ async function handleSSS_dona(activeAddress) {
     }
 
     try {
-        const amount = BigInt(Math.round(Number(amountRaw) * 1_000_000)); // XYM は divisibility=6
+        const amount = toAtomicAmount(amountRaw, 6); // XYM は divisibility=6
         const tx = buildTransferTx(DONA_ADDRESS, XYM_ID, amount, message, window.SSS.activePublicKey);
         await signAndAnnounce(tx);
+        document.getElementById('js-popup_dona')?.classList.remove('is-show'); // 承認後にリロードしないので、ここで閉じる
         Swal.fire({ title: 'ご支援ありがとうございます！🎉', icon: 'success' });
     } catch (e) {
         console.error('[handleSSS_dona]', e);
@@ -3689,7 +3856,7 @@ async function updateMsigBadge(addr) {
     } else if (isMsig) {
         const minAp  = msig.minApproval ?? 0;
         const numCos = msig.cosignatoryAddresses?.length ?? 0;
-        badgeEl.innerHTML = `<span style="${STYLES.msig}">🏦 マルチシグ（${minAp} of ${numCos}）</span>`;
+        badgeEl.innerHTML = `<span style="${STYLES.msig}">🏦 マルチシグ（${escapeHtml(minAp)} of ${numCos}）</span>`;
     } else if (isCosig) {
         const numMsig = msig.multisigAddresses?.length ?? 0;
         badgeEl.innerHTML = `<span style="${STYLES.cosig}">🔐 連署者（${numMsig}件管理）</span>`;
@@ -3739,7 +3906,7 @@ export async function loadMsigPanelInfo() {
     const addrSel = document.querySelector('.multisig_address_select_2');
     if (addrSel) {
         if (multisigAddresses.length === 0) {
-            addrSel.innerHTML = `<span class="msig-addr-text">${cosignerAddr}</span>`;
+            addrSel.innerHTML = `<span class="msig-addr-text">${escapeHtml(cosignerAddr)}</span>`;
             _msigTargetAddress = cosignerAddr;
         } else {
             const allCandidates = [cosignerAddr, ...multisigAddresses];
@@ -3796,7 +3963,7 @@ async function _loadMsigTargetInfo(targetAddr, node) {
             if (defaultDiv) {
                 defaultDiv.innerHTML =
                     `<div class="msig-status-badge">マルチシグ設定済み</div>` +
-                    `<div class="msig-status-vals">最小承認: <b>${_currentMinApproval}</b> / 最小削除: <b>${_currentMinRemoval}</b></div>`;
+                    `<div class="msig-status-vals">最小承認: <b>${escapeHtml(_currentMinApproval)}</b> / 最小削除: <b>${escapeHtml(_currentMinRemoval)}</b></div>`;
             }
 
             if (rensyoDiv) {
@@ -3807,7 +3974,7 @@ async function _loadMsigTargetInfo(targetAddr, node) {
                     item.className = 'msig-cosig-card';
                     item.dataset.addr = displayAddr;
                     item.innerHTML =
-                        `<span class="msig-cosig-addr">${displayAddr}</span>` +
+                        `<span class="msig-cosig-addr">${escapeHtml(displayAddr)}</span>` +
                         `<button class="msig-del-btn">削除予定</button>`;
                     item.querySelector('.msig-del-btn').addEventListener('click', () => {
                         if (deleteList.includes(displayAddr)) return;
@@ -3868,7 +4035,7 @@ function _renderDeleteQueue() {
         const item = document.createElement('div');
         item.className = 'msig-delete-item';
         item.innerHTML =
-            `<span class="msig-cosig-addr del">${addr}</span>` +
+            `<span class="msig-cosig-addr del">${escapeHtml(addr)}</span>` +
             `<button class="msig-undo-btn">取り消し</button>`;
         item.querySelector('.msig-undo-btn').addEventListener('click', () => {
             const idx = deleteList.indexOf(addr);
@@ -3905,7 +4072,8 @@ export async function initPartialTxes(addr) {
             return;
         }
         for (const tx of txes) {
-            const hash = tx.meta?.hash ?? '?';
+            const hash = tx.meta?.hash;
+            if (!isTxHash(hash)) continue;
             const item = document.createElement('div');
             item.className = 'partial-tx-item';
             item.innerHTML =
@@ -4055,7 +4223,7 @@ async function select_Page_mosa1() {
         msTbl.appendChild(tbl);
     } catch (e) {
         console.error('[select_Page_mosa1]', e);
-        if (msTbl) msTbl.innerHTML = `<span style="color:red;">エラー: ${e.message}</span>`;
+        if (msTbl) msTbl.innerHTML = `<span style="color:red;">エラー: ${escapeHtml(e.message)}</span>`;
     }
 }
 
@@ -4192,7 +4360,7 @@ async function select_Page_namespace() {
         nsTbl.appendChild(tbl);
     } catch (e) {
         console.error('[select_Page_namespace]', e);
-        if (nsTbl) nsTbl.innerHTML = `<span style="color:red;">エラー: ${e.message}</span>`;
+        if (nsTbl) nsTbl.innerHTML = `<span style="color:red;">エラー: ${escapeHtml(e.message)}</span>`;
     }
 }
 
@@ -4303,7 +4471,7 @@ async function select_Page_meta() {
         metaTbl.appendChild(tbl);
     } catch (e) {
         console.error('[select_Page_meta]', e);
-        if (metaTbl) metaTbl.innerHTML = `<span style="color:red;">エラー: ${e.message}</span>`;
+        if (metaTbl) metaTbl.innerHTML = `<span style="color:red;">エラー: ${escapeHtml(e.message)}</span>`;
     }
 }
 
@@ -4334,7 +4502,7 @@ async function holder_list() {
         // モザイク名・NS名表示
         const domMosaicRev = document.getElementById('mosaic_ID_rev');
         const domNsRev     = document.getElementById('namespace_rev');
-        if (domMosaicRev) domMosaicRev.innerHTML = `<span style="font-family:monospace;font-size:13px;color:#555;">&lt; ${mosaicId} &gt;</span>`;
+        if (domMosaicRev) domMosaicRev.innerHTML = `<span style="font-family:monospace;font-size:13px;color:#555;">&lt; ${escapeHtml(mosaicId)} &gt;</span>`;
         if (domNsRev) {
             try {
                 const nameRes  = await getMosaicsNames([mosaicId]);
@@ -4342,7 +4510,7 @@ async function holder_list() {
                 const n = nameEntry?.names?.[0];
                 const nameStr = n && typeof n === 'object' ? n.name : (n ?? '');
                 domNsRev.innerHTML = nameStr
-                    ? `<big style="font-weight:bold;color:#0a5;">${nameStr}</big>`
+                    ? `<big style="font-weight:bold;color:#0a5;">${escapeHtml(nameStr)}</big>`
                     : '';
             } catch { if (domNsRev) domNsRev.innerHTML = ''; }
         }
@@ -4378,7 +4546,7 @@ async function holder_list() {
                         <br><div style="text-align:center;">
                             <a class="btn-style-link" href="https://mosaic-center.net/" target="_blank">Mosaic Center</a>
                             <br><br>
-                            <a href="${EXPLORER}/mosaics/${mosaicId}" target="_blank" style="display:inline-block;width:200px;">
+                            <a href="${EXPLORER}/mosaics/${escapeHtml(mosaicId)}" target="_blank" style="display:inline-block;width:200px;">
                                 <img class="mosaic_img" src="${escapeHtml(safeImageUrl(imgData[0][7]))}" width="200" style="border-radius:8px;box-shadow:0 2px 8px #0003;">
                             </a>
                         </div>`;
@@ -4447,7 +4615,7 @@ async function holder_list() {
         }
     } catch (e) {
         console.error('[holder_list]', e);
-        if (holderTbl) holderTbl.innerHTML = `<span style="color:red;">エラー: ${e.message}</span>`;
+        if (holderTbl) holderTbl.innerHTML = `<span style="color:red;">エラー: ${escapeHtml(e.message)}</span>`;
     }
 }
 
@@ -4698,7 +4866,7 @@ async function MetaKey_select() {
                 }
             } catch (e) {
                 console.error('[MetaKey_select] mosaic fetch error', e);
-                mosaicContainer.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${e.message}</span>`;
+                mosaicContainer.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${escapeHtml(e.message)}</span>`;
             }
         }
 
@@ -4739,7 +4907,7 @@ async function MetaKey_select() {
                 }
             } catch (e) {
                 console.error('[MetaKey_select] namespace fetch error', e);
-                nsContainer.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${e.message}</span>`;
+                nsContainer.innerHTML = `<span style="color:red;font-size:12px;">エラー: ${escapeHtml(e.message)}</span>`;
             }
         }
 
@@ -5094,10 +5262,10 @@ export async function loadMsigTree() {
             }
 
             const labelY = n.isMsig ? y+20 : y + NH/2 + 4;
-            let inner = `<text x="${x+NW/2}" y="${labelY}" text-anchor="middle" font-size="11" font-weight="bold" fill="#fff">${addrShort(n.addr)}</text>`;
+            let inner = `<text x="${x+NW/2}" y="${labelY}" text-anchor="middle" font-size="11" font-weight="bold" fill="#fff">${escapeHtml(addrShort(n.addr))}</text>`;
             if (n.isMsig) {
-                inner += `<text x="${x+NW/2}" y="${y+36}" text-anchor="middle" font-size="10" fill="#fff">最小承認者数: ${n.minAp}</text>`;
-                inner += `<text x="${x+NW/2}" y="${y+50}" text-anchor="middle" font-size="10" fill="#fff">最小削除承認者数: ${n.minRm}</text>`;
+                inner += `<text x="${x+NW/2}" y="${y+36}" text-anchor="middle" font-size="10" fill="#fff">最小承認者数: ${escapeHtml(n.minAp)}</text>`;
+                inner += `<text x="${x+NW/2}" y="${y+50}" text-anchor="middle" font-size="10" fill="#fff">最小削除承認者数: ${escapeHtml(n.minRm)}</text>`;
             }
 
             // グロー効果（アクティブのみ）
@@ -5211,7 +5379,7 @@ ${inner}`;
 
     } catch (e) {
         console.error('[loadMsigTree] error:', e);
-        container.innerHTML = `<div style="color:#e53e3e;padding:20px;">取得失敗: ${e?.message ?? String(e)}</div>`;
+        container.innerHTML = `<div style="color:#e53e3e;padding:20px;">取得失敗: ${escapeHtml(e?.message ?? String(e))}</div>`;
     }
 }
 

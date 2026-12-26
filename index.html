@@ -21,6 +21,7 @@
   <!--<link type="text/css" rel="stylesheet" href="./css/simplePagination.css"/>-->
   <!--<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/boxicons@latest/css/boxicons.min.css"> -->
   <link rel="stylesheet" href="style.css" type="text/css">
+  <link rel="stylesheet" href="./css/mobile.css" media="(max-width: 768px), (max-height: 500px) and (pointer: coarse)">
   <meta http-equiv="content-type" charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1.0">
   <meta http-equiv="Permissions-Policy" content="xr-spatial-tracking=*">
@@ -178,7 +179,7 @@
         <!-- <a href="https://bit.ly/41uG3VR" target="_blank"><p style="text-align:right"><b>📖SYMBOLタウンリスト　</b></p></a> -->
         <div class="textfiled-wrapper">
           <div>宛　　先</div>
-          <input type="text" id="form-addr" class="textfiled" placeholder="　　　　　　 address   or   namespace" />
+          <input type="text" id="form-addr" class="textfiled" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="　　　　　　 address   or   namespace" />
         </div>
 
         <div class="textfiled-wrapper">
@@ -192,7 +193,7 @@
 
         <div class="textfiled-wrapper">
           <div>数　　量</div>
-          <input type="text" id="form-amount" class="textfiled" style="line-height:1; text-align:right; padding-right:12px" />
+          <input type="text" id="form-amount" class="textfiled" inputmode="decimal" style="line-height:1; text-align:right; padding-right:12px" />
         </div>
 
         <div class="textfiled-wrapper">
@@ -2215,8 +2216,8 @@
           try {
             const linked = await getLinkedAddress(address1[i].toLowerCase());
             if (linked) { address1[i] = linked; }
-            else { Swal.fire(`Namespace or Address Error!!`, `[No.${i + 1}]\n\n${address1[i]}`); }
-          } catch { Swal.fire(`Namespace or Address Error!!`, `[No.${i + 1}]\n\n${address1[i]}`); }
+            else { Swal.fire({ title: `Namespace or Address Error!!`, text: `[No.${i + 1}]\n\n${address1[i]}` }); }
+          } catch { Swal.fire({ title: `Namespace or Address Error!!`, text: `[No.${i + 1}]\n\n${address1[i]}` }); }
         }
         if (address1[i] && address1[i].length === 39) {
           const first = address1[i].charAt(0);
@@ -2226,10 +2227,10 @@
             const restrictions = await getAccountRestrictions(address1[i]);
             if (restrictions && restrictions.restrictions && restrictions.restrictions.length > 0) {
               res1.push(`[No.${i + 1}] ${address1[i]}\n`);
-              Swal.fire(`アカウント制限有り`, `${res1}`);
+              Swal.fire({ title: `アカウント制限有り`, text: `${res1}` });
               console.log(`restrictions[${i}]`, restrictions.restrictions);
             }
-          } else { Swal.fire(`Address Error!!`, `[No.${i + 1}]\n\n${address1[i]}`); }
+          } else { Swal.fire({ title: `Address Error!!`, text: `[No.${i + 1}]\n\n${address1[i]}` }); }
         }
       }
       unloadFn();

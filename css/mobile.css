@@ -1,0 +1,433 @@
+/*
+ * mobile.css - スマホ用レイアウト
+ * index.html の <link media="..."> の条件に合うときだけ効く。PCの見た目は style.css のまま。
+ *
+ * 画面の構成: 上部（タイトル・メニュー）は固定し、.wrapper だけを縦にスクロールさせる。
+ * body を画面の高さに固定するので、背景画像とダイアログの位置がスクロールでずれない。
+ */
+
+html {
+  height: 100%;
+  overflow: hidden;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior: none;
+}
+
+body {
+  height: 100vh;
+  height: 100dvh;
+  margin: 0;
+  position: relative; /* ダイアログ（absolute）の基準を画面サイズにする */
+  overflow: hidden;
+  overflow: clip;
+  overscroll-behavior: none;
+  display: flex;
+  flex-direction: column;
+  background-attachment: scroll; /* iOS は fixed + cover を正しく表示できない */
+  background-position: center;
+}
+
+button,
+a,
+select,
+input[type="button"],
+.cmd-trigger,
+.cmd-item,
+.msig-send-close,
+[class^="toggle"] {
+  touch-action: manipulation;
+}
+
+button,
+input[type="button"],
+.hamburger {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+button:active,
+input[type="button"]:active,
+.msig-send-close:active {
+  opacity: 0.6;
+}
+
+/* 16px 未満だと iOS が入力時に画面を拡大する */
+input[type="text"],
+input[type="number"],
+textarea,
+select,
+.msig-send-input,
+.msig-target-select,
+.msig-send-select select,
+.msig-send-mosaic-select select,
+.msig-send-pager select {
+  font-size: 16px !important;
+}
+
+/* ── 上部 ─────────────────────────────────────────── */
+.page-header {
+  position: static;
+  flex: none;
+  height: 52px;
+  padding: 0 68px 0 16px;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+h1 {
+  position: static;
+  transform: none;
+  font-size: 34px;
+  line-height: 52px;
+  white-space: nowrap;
+}
+
+h3,
+#netType {
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.hamburger {
+  top: 6px;
+  right: 10px;
+  width: 44px;
+  height: 40px;
+}
+
+.hamburger__line {
+  width: 30px;
+  height: 3px;
+  right: 7px;
+}
+
+.hamburger__line--1 { top: 9px; }
+.hamburger__line--2 { top: 18px; }
+.hamburger__line--3 { top: 27px; }
+
+.open .hamburger__line--1,
+.open .hamburger__line--3 { top: 18px; }
+
+.sp-nav {
+  width: min(82vw, 320px);
+  height: 100%;
+  padding: 52px 0 24px 12px;
+  font-size: 17px;
+  overscroll-behavior: contain;
+}
+
+.sp-nav ul li { padding: 11px 14px; }
+.sp-nav ul li:has(> div:empty) { display: none; }
+.sp-nav #js-show-popup_dona { font-size: 17px !important; margin-left: 14px; }
+
+#m_ns_bar {
+  position: static;
+  flex: none;
+  height: auto;
+  padding: 0 12px 8px;
+  display: grid;
+  grid-template-columns: repeat(6, 1fr); /* 上段3個・下段2個 */
+  gap: 6px;
+}
+
+#m_ns_bar .btn-gradient-radius {
+  grid-column: span 2;
+  min-height: 36px;
+  margin: 0;
+  padding: 0 7px;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+#m_ns_bar .btn-gradient-radius:nth-child(n + 4) { grid-column: span 3; }
+
+/* ── 本文（ここだけスクロールする） ───────────────── */
+.wrapper {
+  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: 0 12px 24px;
+}
+
+.left,
+.right {
+  position: static;
+  width: auto;
+  overflow: visible;
+}
+
+.account-card,
+.sender-card,
+.tx-card {
+  margin: 0 0 12px;
+  padding: 14px 16px 16px;
+  box-shadow: 0 2px 8px rgba(60, 70, 60, 0.35);
+  background: rgba(255, 255, 255, 0.88);
+}
+
+h2,
+.account-card h2,
+.sender-card h2,
+.tx-card h2 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.account-card hr,
+.sender-card hr,
+.tx-card hr {
+  margin: 8px 0 12px;
+  border-top-width: 3px;
+}
+
+button.accountInfo { padding: 0; }
+
+/* ── アカウント ───────────────────────────────────── */
+.account-card #account_name {
+  position: static;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.account-card .container {
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}
+
+#wallet-addr {
+  margin-top: 6px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+#wallet-xym {
+  margin-top: 8px;
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+#js-show-popup_multisig {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+}
+
+/* ── 送金フォーム ─────────────────────────────────── */
+.sender-card #multisig_message { left: 0; }
+
+.sender-card .textfiled-wrapper {
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+
+.sender-card .textfiled-wrapper > div:first-child {
+  min-width: 78px;
+  font-size: 15px;
+}
+
+.textfiled,
+.textfiled2,
+.form-mosaic_ID {
+  width: auto;
+  max-width: none;
+}
+
+.textfiled,
+.textfiled2 {
+  height: 44px;
+  padding: 0 10px;
+  border-color: #9a9ab0;
+  border-radius: 10px;
+}
+
+.textfiled::placeholder {
+  font-size: 14px;
+  text-indent: -6em; /* placeholder の先頭にある全角スペース6個分を戻す */
+}
+
+.cmd-trigger { min-height: 44px; }
+.cmd-item { min-height: 44px; }
+
+[class^="toggle"] {
+  flex: none;
+  margin-left: 0;
+  margin-right: 0;
+}
+
+#form-maxfee {
+  min-width: 0;
+  height: 40px;
+}
+
+.sender-card .textfiled-wrapper:has(#form-maxfee) > div:first-child {
+  flex-shrink: 1;
+  min-width: 0;
+  white-space: normal;
+}
+
+.sender-card #agg_button { margin-top: 0; }
+
+.sender-card #agg_button .btn-gradient-radius {
+  min-height: 44px;
+  margin: 0;
+  padding: 0 14px;
+}
+
+.sender-card #button-haichi {
+  flex: 1;
+  margin-left: 12px;
+}
+
+.button-sign {
+  width: 100%;
+  height: 48px;
+}
+
+#version {
+  margin: 4px 0 12px;
+  font-size: 13px;
+  filter: none;
+}
+
+/* ── 取引履歴 ─────────────────────────────────────── */
+#page_num1 { height: 36px; }
+#wallet-transactions { margin: 0; }
+
+.txh-card { padding: 12px; }
+.txh-card-header { padding: 0 0 8px; }
+
+.txh-addr-row > *,
+.txh-inner-item > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.txh-addr-row .txh-label { flex: none; }
+
+.txh-card img,
+.txh-card video,
+.txh-card iframe,
+.txh-card model-viewer {
+  max-width: 100%;
+}
+
+.button-decrypted {
+  width: 100%;
+  min-height: 40px;
+}
+
+/* ── ダイアログ ───────────────────────────────────── */
+.msig-send-card,
+.msig-send-card.msig-send-card--wide,
+.msig-send-card.msig-send-card--full {
+  width: calc(100vw - 16px);
+  max-width: none;
+  height: auto;
+  max-height: calc(100vh - 16px);
+  max-height: calc(100dvh - 16px);
+  margin: auto;
+  padding-bottom: 0;
+  border-radius: 16px;
+  overscroll-behavior: contain;
+}
+
+[class^="black-background"] { height: 100%; }
+
+/* 縦に長くても、閉じるボタンが常に見えるようにする */
+.msig-send-header {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  flex: none;
+  padding: 12px 12px 12px 16px;
+}
+
+.msig-send-close {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+
+.msig-send-form { padding: 16px; }
+.msig-send-from-box { margin: 12px 16px 0; }
+
+.msig-send-field-label {
+  font-size: 14px;
+  white-space: normal;
+}
+
+.msig-send-btn {
+  flex: none;
+  min-height: 48px;
+}
+
+.msig-send-sublinks { justify-content: stretch; }
+
+.msig-send-sublink {
+  flex: 1 1 auto;
+  justify-content: center;
+  min-height: 40px;
+  font-size: 13px;
+}
+
+/* 列の多い表は、表の中だけ横にスクロールさせる */
+#ms_table,
+#ns_table,
+#Meta_table,
+#holder_table {
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.popup_MsigTree-inner {
+  width: calc(100vw - 16px);
+  height: calc(100vh - 16px);
+  height: calc(100dvh - 16px);
+}
+
+.popup_MsigTree-close {
+  width: 44px;
+  height: 44px;
+}
+
+.popup-inner { padding: 16px; }
+
+/* タップ後に :hover の見た目が残らないようにする */
+@media (hover: none) {
+  .txh-card:hover { transform: none; }
+
+  .btn-gradient-radius:hover {
+    background-image: linear-gradient(45deg, #ffffff00 0%, #05b7feb2 100%);
+  }
+
+  .btn-gradient-radius_2:hover {
+    background-image: linear-gradient(45deg, #ffffff00 0%, #66ffe670 100%);
+  }
+
+  .button-txinfo:hover {
+    background-image: linear-gradient(45deg, #ffffff00 0%, #05b7feb2 100%);
+  }
+
+  .button-sign:hover {
+    background-image: linear-gradient(45deg, #f707ff 0%, #af05fe 100%);
+  }
+}
+
+/* 幅の狭い機種 */
+@media (max-width: 359px) {
+  h1 { font-size: 28px; }
+
+  h3,
+  #netType { font-size: 13px; }
+
+  .page-header { padding-right: 60px; }
+}
