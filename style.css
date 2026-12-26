@@ -577,6 +577,8 @@ input[type="file"] {
   margin: 0;
 }
 
+#tx-pager { display: none; } /* スマホだけで使う（mobile.css） */
+
 .tx-card-head {
   display: flex;
   align-items: center;
@@ -4751,4 +4753,22 @@ th,td {
 
 @media (prefers-reduced-motion: reduce) {
   .notice { animation: none; }
+}
+
+/* スマホの普通のブラウザで開いたときの案内（Kusabitの入手先） */
+.kusabit-links {
+  display: flex;
+  justify-content: center;
+  gap: 10px;
+}
+
+.kusabit-links a {
+  flex: 0 1 140px;
+  padding: 12px 0;
+  border-radius: 12px;
+  background: #1c1530;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none;
 }

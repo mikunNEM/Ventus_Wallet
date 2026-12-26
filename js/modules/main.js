@@ -565,7 +565,7 @@ async function initAccountDisplay(accountData) {
     const xymMosaic = accountData.mosaics?.find(m => m.id.toUpperCase() === XYM_ID.toUpperCase());
     if (xymMosaic) {
         setHTML('wallet-xym',
-            `<i>XYM Balance : ${(Number(xymMosaic.amount) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 })}　</i>`);
+            `<i><span class="xym-label">XYM Balance : </span><span class="xym-amount">${(Number(xymMosaic.amount) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span>　</i>`);
     }
 
     // ── モザイクセレクトボックス生成（Sendパネル）────────────────────────
@@ -1321,6 +1321,48 @@ function _decodeMsgPayload(msgPayload) {
 
 let txRenderId = 0; // 表示中に次の表示が始まったら、古い方を止める
 
+const TX_PAGE_SIZE = 15;
+const TX_PAGE_MAX = 50; // 上部の Page で選べる最後のページ
+
+// 履歴の下にある「新しい／古い」ボタンの状態を、表示したページに合わせる
+function updateTxPager(pageNumber, count) {
+    const pager = document.getElementById('tx-pager');
+    if (!pager) return;
+    pager.hidden = pageNumber === 1 && count === 0;
+    document.getElementById('tx-newer').disabled = pageNumber <= 1;
+    document.getElementById('tx-older').disabled = count < TX_PAGE_SIZE || pageNumber >= TX_PAGE_MAX;
+    document.getElementById('tx-page-label').textContent = count === 0 ? 'これより古い取引はありません' : `${pageNumber}ページ`;
+}
+
+async function moveTxPage(step) {
+    const select = document.getElementById('page_num1');
+    const addr = window.SSS?.activeAddress;
+    const from = Number(select.value), to = from + step;
+    if (!addr || to < 1 || to > TX_PAGE_MAX) return;
+    const buttons = ['tx-newer', 'tx-older'].map(id => document.getElementById(id));
+    const wasDisabled = buttons.map(b => b.disabled);
+    const list = document.getElementById('wallet-transactions');
+    buttons.forEach(b => { b.disabled = true; });
+    select.value = to;
+    list.classList.add('loading');
+    document.querySelector('.tx-card').scrollIntoView({ block: 'start' });
+    try {
+        await showTransactions(addr, to);
+    } catch (e) {
+        console.error('[moveTxPage]', e);
+        if (Number(select.value) === to) {
+            select.value = from;
+            buttons.forEach((b, i) => { b.disabled = wasDisabled[i]; });
+        }
+        showNotice('⚠️ 取引履歴を読み込めませんでした');
+    } finally {
+        list.classList.remove('loading');
+    }
+}
+
+document.getElementById('tx-newer')?.addEventListener('click', () => moveTxPage(-1));
+document.getElementById('tx-older')?.addEventListener('click', () => moveTxPage(1));
+
 async function showTransactions(activeAddress, pageNumber) {
     const dom_txInfo = document.getElementById('wallet-transactions');
     if (!dom_txInfo) return;
@@ -1328,7 +1370,7 @@ async function showTransactions(activeAddress, pageNumber) {
 
     const params = new URLSearchParams({
         address: activeAddress,
-        pageSize: 15,
+        pageSize: TX_PAGE_SIZE,
         pageNumber,
         order: 'desc',
         embedded: 'false',
@@ -1352,6 +1394,8 @@ async function showTransactions(activeAddress, pageNumber) {
     ]);
     if (renderId !== txRenderId) return;
     dom_txInfo.innerHTML = '';
+    dom_txInfo.classList.remove('loading');
+    updateTxPager(pageNumber, res.data.length);
     const imageJobs = []; // NFT画像は時間がかかるので、カードを全部出してから取る
 
     const seenHashes = new Set();
@@ -1895,7 +1939,26 @@ async function main() {
     // 現時点で既にリンク済みならすぐにアカウント情報を取得
     const activeAddress = window.SSS?.activeAddress;
     if (!activeAddress) {
-        if (typeof window.SSS === 'undefined') {
+        // 指で操作する端末（スマホ・タブレット）にはSSS拡張を入れられないので、Kusabitを案内する
+        const isTouchDevice = window.matchMedia('(hover: none) and (pointer: coarse)').matches;
+        if (typeof window.SSS === 'undefined' && isTouchDevice) {
+            if (dom_account_name) dom_account_name.innerHTML = `<font color="gray">ウォレット未接続</font>`;
+            // Kusabitの中で接続に失敗したときは、setupKeyStone() がエラーを出している
+            if (!window.catapult) Swal.fire({
+                title: 'スマホで使うには',
+                html: `
+                    <p>Kusabitのアプリ内ブラウザで<br>開いてください。</p>
+                    <p><strong>https://ventus-wallet.net</strong></p>
+                    <p class="kusabit-links">
+                        <a href="https://apps.apple.com/jp/app/kusabit/id6847538623" target="_blank" rel="noopener noreferrer">App Store</a>
+                        <a href="https://play.google.com/store/apps/details?id=one.kusabist.kusabit" target="_blank" rel="noopener noreferrer">Google Play</a>
+                    </p>
+                    <a href="https://wallet.kusabist.one/" target="_blank" rel="noopener noreferrer">Kusabitについて</a>`,
+                icon: 'info',
+                confirmButtonText: 'わかりました',
+                confirmButtonColor: '#8a1fd6',
+            });
+        } else if (typeof window.SSS === 'undefined') {
             // Extension 自体が未インストール → オンボーディングモーダル表示
             if (dom_account_name) dom_account_name.innerHTML = `<font color="gray">SSS Extension が未インストールです</font>`;
             Swal.fire({
