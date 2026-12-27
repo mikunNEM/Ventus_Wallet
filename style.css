@@ -4772,3 +4772,33 @@ th,td {
   font-weight: 600;
   text-decoration: none;
 }
+
+/* 取引履歴のスマホ用の部品（表示は mobile.css） */
+.txh-sum,
+.txh-day,
+.txh-sp { display: none; }
+.txh-pc { display: contents; }
+
+/* アドレスの全文（取引履歴から開く） */
+.addr-full { text-align: left; }
+.addr-full + .addr-full { margin-top: 18px; }
+.addr-full-label { color: #6b6480; font-size: 13px; font-weight: 600; }
+
+.addr-full-text {
+  margin: 4px 0 8px;
+  color: #1c1530;
+  font: 16px/1.6 ui-monospace, Menlo, monospace;
+  overflow-wrap: anywhere;
+}
+
+.addr-full button {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: #efe6f8;
+  color: #6a14a8;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}

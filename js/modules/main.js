@@ -70,7 +70,11 @@ const _mosaicAliasCache = new Map(); // ブロック高 → その時点の対�
 function getMosaicAliases(height) {
     if (!_mosaicAliasCache.has(height)) {
         const promise = searchMosaicResolutionStatements({ height, pageSize: 100 })
-            .then(res => new Map(res.data.map(({ statement }) => [statement.unresolved, statement.resolutionEntries[0].resolved])));
+            .then(res => new Map(res.data.flatMap(({ statement }) => {
+                // 同じブロックの中で付け替えられた別名は、どちらの時点か決められないので使わない
+                const ids = new Set(statement.resolutionEntries.map(e => e.resolved));
+                return ids.size === 1 ? [[statement.unresolved, ...ids]] : [];
+            })));
         promise.catch(() => _mosaicAliasCache.delete(height)); // 失敗したら次回取り直す
         _mosaicAliasCache.set(height, promise);
     }
@@ -1353,6 +1357,98 @@ async function isNftTransfer(mosaics) {
     return infos.every(info => info?.moInfo.divisibility === 0);
 }
 
+// ── スマホ用の短いカード（PCでは style.css で隠す） ──────────────────
+const TX_SUMMARY = { // 種別 → [アイコン, 表示名]
+    16705: ['fa-layer-group', 'アグリゲート'],
+    16961: ['fa-layer-group', 'アグリゲート（ボンデッド）'],
+    16718: ['fa-tag', 'ネームスペース登録'],
+    16974: ['fa-tag', 'アドレスの別名設定'],
+    17230: ['fa-tag', 'モザイクの別名設定'],
+    16717: ['fa-cube', 'モザイク作成'],
+    16973: ['fa-cube', 'モザイク供給量の変更'],
+    17229: ['fa-cube', 'モザイク回収'],
+    16725: ['fa-users', 'マルチシグの変更'],
+    16712: ['fa-lock', 'ハッシュロック'],
+    16716: ['fa-link', 'キーリンク'],
+    16963: ['fa-link', 'VRFキーリンク'],
+    16972: ['fa-link', 'ノードキーリンク'],
+    16707: ['fa-file-alt', 'アカウントのメタデータ'],
+    16964: ['fa-file-alt', 'モザイクのメタデータ'],
+    17219: ['fa-file-alt', 'ネームスペースのメタデータ'],
+};
+
+const shortAddress = (addr) => addr.length > 16 ? `${addr.slice(0, 8)}…${addr.slice(-6)}` : addr;
+
+function createTxSummary({ txType, isSender, from, to, time, hash }) {
+    const isTransfer = txType === 16724;
+    const [icon, title] = isTransfer
+        ? (isSender ? ['💸', '送信'] : ['💰', '受取'])
+        : (TX_SUMMARY[txType] ?? ['fa-file-alt', getTransactionType(txType)]);
+    const el = document.createElement('div');
+    el.className = `txh-sum ${isTransfer ? (isSender ? 'is-out' : 'is-in') : ''}`;
+    el.innerHTML = `
+        <span class="txh-sum-icon" aria-hidden="true">${isTransfer ? icon : `<i class="fas ${icon}"></i>`}</span>
+        <div class="txh-sum-row"><span class="txh-sum-title">${escapeHtml(title)}</span><span class="txh-sum-amounts"></span></div>
+        <div class="txh-sum-row"><button type="button" class="txh-sum-addr"></button><button type="button" class="txh-sum-info">${escapeHtml(time)}<b>詳細 ›</b></button></div>`;
+    const addrBtn = el.querySelector('.txh-sum-addr');
+    addrBtn.textContent = shortAddress(isTransfer && isSender ? to : from);
+    addrBtn.onclick = () => showAddresses(isTransfer ? [['送信元', from], ['宛先', to]] : [['アドレス', from]]);
+    el.querySelector('.txh-sum-info').onclick = () => transaction_info(`${EXPLORER}/transactions/${hash}`);
+    return el;
+}
+
+// アドレスの全文を出す
+function showAddresses(rows) {
+    const box = document.createElement('div');
+    for (const [label, addr] of rows) {
+        const row = document.createElement('div');
+        row.className = 'addr-full';
+        row.innerHTML = '<div class="addr-full-label"></div><div class="addr-full-text"></div><button type="button">コピー</button>';
+        row.children[0].textContent = label;
+        row.children[1].textContent = addr;
+        const btn = row.children[2];
+        btn.onclick = async () => {
+            try { await navigator.clipboard.writeText(addr); btn.textContent = 'コピーしました'; }
+            catch { btn.textContent = 'コピーできませんでした'; }
+            setTimeout(() => { btn.textContent = 'コピー'; }, 1500);
+        };
+        box.appendChild(row);
+    }
+    Swal.fire({ html: box, confirmButtonText: '閉じる', confirmButtonColor: '#8a1fd6' });
+}
+
+// アグリゲートの中のアドレスも、スマホでは押すと全文を出す
+document.getElementById('wallet-transactions')?.addEventListener('click', (e) => {
+    const addr = e.target.closest('[data-addr]')?.dataset.addr;
+    const mobileCss = document.querySelector('link[href*="mobile.css"]');
+    if (addr && mobileCss && window.matchMedia(mobileCss.media).matches) showAddresses([['アドレス', addr]]);
+});
+
+// スマホ: 上に残っている日付とは別の日の、日付とカードを薄くする
+let otherDayTimer = 0;
+function markOtherDays() {
+    otherDayTimer = 0;
+    const list = document.getElementById('wallet-transactions');
+    const scroller = list?.closest('.wrapper');
+    if (!scroller) return;
+    const top = scroller.getBoundingClientRect().top + 1;
+    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
+    let current = null; // 上に残っている日付。履歴の手前と一番下では、どれも薄くしない
+    if (!atEnd) {
+        for (const day of list.querySelectorAll('.txh-day')) {
+            if (day.offsetParent && day.getBoundingClientRect().top <= top) current = day;
+        }
+    }
+    let day = null;
+    for (const el of list.children) {
+        if (el.classList.contains('txh-day')) day = el;
+        el.classList.toggle('is-other-day', !!current && day !== current);
+    }
+}
+document.addEventListener('scroll', () => {
+    otherDayTimer ||= requestAnimationFrame(markOtherDays);
+}, { capture: true, passive: true });
+
 let txRenderId = 0; // 表示中に次の表示が始まったら、古い方を止める
 
 const TX_PAGE_SIZE = 15;
@@ -1438,6 +1534,7 @@ async function showTransactions(activeAddress, pageNumber) {
 
     const seenHashes = new Set();
     const seenSelfTransfers = new Set(); // COMSA等: 自己送信の同一NFT重複排除
+    let lastDay = '';
     for (const item of res.data) {
         const tx   = item.transaction;
         const meta = item.meta;
@@ -1477,8 +1574,16 @@ async function showTransactions(activeAddress, pageNumber) {
         if      (txType === 16724) card.style.borderLeftColor = isSender ? '#e05080' : '#20c060';
         else if (txType === 16705 || txType === 16961) card.style.borderLeftColor = '#b8860b';
 
+        // ── スマホ用の要約 ───────────────────────────────────
+        const summary = createTxSummary({
+            txType, isSender, hash, from: signerAddr, to: hexToAddress(tx.recipientAddress ?? ''), time: ymdhms.slice(11, 16),
+        });
+        card.appendChild(summary);
+        const addSummaryAmount = () => summary.querySelector('.txh-sum-amounts').appendChild(document.createElement('span'));
+
         // ── ヘッダー ─────────────────────────────────────────
         const header = document.createElement('div');
+        header.className = 'txh-full'; // スマホでは隠す行
         header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin-bottom:8px;';
 
         // Tx種別バッジ（Transfer は 送信 / 受取 に変更）
@@ -1516,12 +1621,13 @@ async function showTransactions(activeAddress, pageNumber) {
 
         // 区切り線
         const sep = document.createElement('div');
+        sep.className = 'txh-full';
         sep.style.cssText = 'border-top:1px solid rgba(144,96,224,0.15);margin:0 -2px 8px;';
         card.appendChild(sep);
 
         // From
         const fromRow = document.createElement('div');
-        fromRow.className = 'copy_container';
+        fromRow.className = 'copy_container txh-full';
         fromRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:8px;font-size:13px;color:#2f4f4f;line-height:1.6;';
         fromRow.innerHTML = `<span style="color:#aaa;min-width:38px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;">From</span><span style="word-break:break-all;">${escapeHtml(signerAddr)}</span><input type="image" src="src/copy.png" class="copy_bt" height="16px" id="${escapeHtml(signerAddr)}" onclick="Onclick_Copy(this, this.id);" style="flex-shrink:0;opacity:0.6;"/>`;
         card.appendChild(fromRow);
@@ -1532,7 +1638,7 @@ async function showTransactions(activeAddress, pageNumber) {
         if (txType === 16724) {
             const recipientAddress = hexToAddress(tx.recipientAddress ?? '');
             const toRow = document.createElement('div');
-            toRow.className = 'copy_container';
+            toRow.className = 'copy_container txh-full';
             toRow.style.cssText = 'display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:13px;color:#2f4f4f;line-height:1.6;';
             toRow.innerHTML = `<span style="color:#aaa;min-width:38px;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;">To</span><span style="word-break:break-all;">${escapeHtml(recipientAddress)}</span><input type="image" src="src/copy.png" class="copy_bt" height="16px" id="${escapeHtml(recipientAddress)}" onclick="Onclick_Copy(this, this.id);" style="flex-shrink:0;opacity:0.6;"/>`;
             card.appendChild(toRow);
@@ -1540,15 +1646,19 @@ async function showTransactions(activeAddress, pageNumber) {
             const mosaics = tx.mosaics ?? [];
             if (mosaics.length === 0) {
                 const d = document.createElement('div');
+                d.className = 'txh-full';
                 d.style.cssText = `font-size:13px;font-weight:bold;color:${isSender ? '#e05080' : '#20c060'};margin-bottom:4px;`;
                 d.textContent = 'No mosaic';
                 card.appendChild(d);
             }
             for (const m of mosaics) {
                 const mosaicIdHex = m.id;
+                const sumAmount = addSummaryAmount();
                 const mosaicRow = document.createElement('div');
+                mosaicRow.className = 'txh-full';
                 mosaicRow.style.cssText = 'margin-bottom:6px;margin-top:4px;';
                 const amountRow = document.createElement('div');
+                amountRow.className = 'txh-full';
                 amountRow.style.cssText = 'margin-bottom:8px;';
                 card.appendChild(mosaicRow);
                 card.appendChild(amountRow);
@@ -1562,7 +1672,13 @@ async function showTransactions(activeAddress, pageNumber) {
                         const arrow = isSender ? '💸 ➡️' : '💰 ➡️';
                         mosaicRow.innerHTML = `<span style="color:${color};font-size:13px;font-weight:bold;">Mosaic : <big><strong>${escapeHtml(nameStr)}</strong></big></span>`;
                         amountRow.innerHTML = `<span style="color:${color};font-size:15px;">${arrow} <i><big><strong>${dispAmt}</strong></big></i></span>`;
-                    } catch { }
+                        const sign = Number(m.amount) === 0 ? '' : isSender ? '−' : '+';
+                        sumAmount.innerHTML = `<b>${sign}${dispAmt}</b> ${escapeHtml(nameStr)}`;
+                    } catch {
+                        // 情報を取れないモザイク。数量は桁が決まらないので出さない
+                        mosaicRow.textContent = `Mosaic : ${mosaicIdHex}`;
+                        sumAmount.textContent = mosaicIdHex;
+                    }
                 })();
                 imageJobs.push(() => _fetchNftImage(mosaicIdHex, card));
             }
@@ -1578,7 +1694,7 @@ async function showTransactions(activeAddress, pageNumber) {
                 decBtn.onclick = () => Onclick_Decryption(senderPubKey, msgHex);
                 card.appendChild(decBtn);
             } else if (text) {
-                card.insertAdjacentHTML('beforeend', `<div style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${escapeHtml(text)}</div>`);
+                card.insertAdjacentHTML('beforeend', `<div class="txh-msg" style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${escapeHtml(text)}</div>`);
             }
         }
 
@@ -1623,7 +1739,7 @@ async function showTransactions(activeAddress, pageNumber) {
             accBtn.type = 'button';
             accBtn.className = 'txh-accordion-btn';
             const displayTxs = innerTxs.slice(0, 100); // 表示は最大100件
-            accBtn.innerHTML = `<span class="txh-acc-arrow">▶</span>&nbsp;${aggLabel}&nbsp;&nbsp;<span style="opacity:0.7;font-size:11px;">(${innerTxs.length} inner txs)</span>`;
+            accBtn.innerHTML = `<span class="txh-acc-arrow">▶</span><span class="txh-pc">&nbsp;${aggLabel}&nbsp;&nbsp;<span style="opacity:0.7;font-size:11px;">(${innerTxs.length} inner txs)</span></span><span class="txh-sp">内訳 ${innerTxs.length}件</span>`;
 
             // ── 内部Txリスト（初期は非表示） ────────────────────
             const innerList = document.createElement('div');
@@ -1635,11 +1751,6 @@ async function showTransactions(activeAddress, pageNumber) {
                 const isOpen = accBtn.classList.toggle('open');
                 innerList.style.display = isOpen ? 'block' : 'none';
             });
-
-            // アドレスを短縮表示するヘルパー
-            const _shortAddr = addr => addr.length > 16
-                ? `${addr.slice(0, 8)}…${addr.slice(-6)}`
-                : addr;
 
             // 内部Txを描画（データに存在するTxを全て表示、最大100件）
             for (const inner of displayTxs) {
@@ -1666,7 +1777,7 @@ async function showTransactions(activeAddress, pageNumber) {
                         typeBadge = `<span style="background:#20c060;color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">📥 受取</span>`;
                     } else {
                         // 他人 → 他人（送信元アドレスをバッジ右に表示）
-                        typeBadge = `<span style="background:#888;color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">↔️ 他者送信</span> <span style="font-size:11px;color:#777;font-family:monospace;">${escapeHtml(_shortAddr(itxSigner))}</span>`;
+                        typeBadge = `<span style="background:#888;color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">↔️ 他者送信</span> <span data-addr="${escapeHtml(itxSigner)}" style="font-size:11px;color:#777;font-family:monospace;">${escapeHtml(shortAddress(itxSigner))}</span>`;
                     }
                 } else {
                     // Key Link 系: LINK / UNLINK + 省略公開鍵を表示
@@ -1677,10 +1788,10 @@ async function showTransactions(activeAddress, pageNumber) {
                         const linkedKey = itx.linkedPublicKey ?? itx.vrfPublicKey ?? itx.nodePublicKey ?? '';
                         // 公開鍵 → Symbolアドレスに変換して省略表示
                         const linkedAddr = linkedKey.length === 64 ? publicKeyToAddress(linkedKey) : linkedKey;
-                        const shortLinked = _shortAddr(linkedAddr);
+                        const shortLinked = shortAddress(linkedAddr);
                         typeBadge = `<span style="background:rgba(122,85,10,0.12);color:#7a550a;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${escapeHtml(getTransactionType(itxType))}</span>`
                             + ` <span style="background:${actionClr};color:#fff;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${action}</span>`
-                            + (shortLinked ? ` <span style="font-size:11px;color:#666;font-family:monospace;">${escapeHtml(_shortAddr(itxSigner))} → ${escapeHtml(shortLinked)}</span>` : '');
+                            + (shortLinked ? ` <span style="font-size:11px;color:#666;font-family:monospace;">${escapeHtml(shortAddress(itxSigner))} → ${escapeHtml(shortLinked)}</span>` : '');
                     } else {
                         // その他Tx: 種別名のみ
                         typeBadge = `<span style="background:rgba(122,85,10,0.12);color:#7a550a;border-radius:6px;padding:2px 8px;font-size:10px;font-weight:bold;">${escapeHtml(getTransactionType(itxType))}</span>`;
@@ -1691,7 +1802,7 @@ async function showTransactions(activeAddress, pageNumber) {
 
                 // TRANSFER の場合のみ To + モザイクを表示（Fromは冗長なので省略）
                 if (itxType === 16724) {
-                    html += `<div style="font-size:11px;color:#888;margin-bottom:4px;">→ <span style="color:#444;font-family:monospace;font-size:11px;">${escapeHtml(_shortAddr(itxTo))}</span></div>`;
+                    html += `<div style="font-size:11px;color:#888;margin-bottom:4px;">→ <span data-addr="${escapeHtml(itxTo)}" style="color:#444;font-family:monospace;font-size:11px;">${escapeHtml(shortAddress(itxTo))}</span></div>`;
                     for (const m of (itx.mosaics ?? [])) {
                         const color = itxIsSend ? '#e05080' : (itxIsRecv ? '#20c060' : '#888');
                         html += `<div data-mosaic="${escapeHtml(m.id)}" data-amount="${escapeHtml(m.amount)}" style="display:inline-block;background:rgba(0,0,0,0.06);border-radius:8px;padding:3px 10px;font-size:12px;color:${color};font-weight:bold;margin-top:2px;">⏳ 取得中…</div>`;
@@ -1744,15 +1855,15 @@ async function showTransactions(activeAddress, pageNumber) {
 
             // アコーディオン外：重複排除メッセージ
             for (const msg of messages) {
-                card.insertAdjacentHTML('beforeend', `<div style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${escapeHtml(msg)}</div>`);
+                card.insertAdjacentHTML('beforeend', `<div class="txh-msg" style="color:#4169e1;font-family:'Hiragino Maru Gothic ProN W4';margin-top:10px;padding:6px 0;font-size:13px;line-height:1.6;">💬 ${escapeHtml(msg)}</div>`);
             }
         }
 
 
         // ══════════════════════════════════════════════════════
-        // NAMESPACE_REGISTRATION (16717)
+        // NAMESPACE_REGISTRATION (16718)
         // ══════════════════════════════════════════════════════
-        if (txType === 16717) {
+        if (txType === 16718) {
             const label = tx.registrationType === 0 ? 'root Namespace 登録' : 'sub Namespace 登録';
             card.insertAdjacentHTML('beforeend', `<div style="font-size:13px;color:#008b8b;margin-top:4px;">${label} : <big><strong>${escapeHtml(tx.name)}</strong></big></div>`);
         }
@@ -1788,10 +1899,19 @@ async function showTransactions(activeAddress, pageNumber) {
         // HASH_LOCK (16712)
         // ══════════════════════════════════════════════════════
         if (txType === 16712) {
-            card.insertAdjacentHTML('beforeend', `<div style="font-size:13px;color:#888;margin-top:4px;">🔒 Hash Lock</div>`);
+            card.insertAdjacentHTML('beforeend', `<div class="txh-full" style="font-size:13px;color:#888;margin-top:4px;">🔒 Hash Lock</div>`);
         }
 
         if (renderId !== txRenderId) return;
+        const day = ymdhms.slice(0, 10);
+        if (day !== lastDay) { // スマホ用の日付の見出し
+            const dayEl = document.createElement('div');
+            dayEl.className = 'txh-day';
+            const [y, m, d] = day.split('-').map(Number);
+            dayEl.textContent = `${y}年${m}月${d}日`;
+            dom_txInfo.appendChild(dayEl);
+            lastDay = day;
+        }
         dom_txInfo.appendChild(card);
     }
 

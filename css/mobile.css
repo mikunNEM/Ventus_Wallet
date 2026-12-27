@@ -37,6 +37,14 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Noto Sans JP", sans-serif;
 }
 
+/* 確認画面（SweetAlert2）は開くときに高さを auto にする。そのままだと本文のスクロール位置が先頭に戻る */
+html.swal2-height-auto.swal2-height-auto { height: 100% !important; }
+
+html body.swal2-height-auto {
+  height: 100vh !important;
+  height: 100dvh !important;
+}
+
 /* 背景の絵を淡くして、文字とカードを読みやすくする */
 body::before {
   content: "";
@@ -546,77 +554,136 @@ button.accountInfo::after { content: " ›"; }
   filter: none;
 }
 
-/* ── 取引履歴（枠を重ねず、線で区切る） ──────────────── */
-.tx-card { padding-bottom: 4px; }
-.tx-card-head { color: var(--sub); font-size: 13px; }
-#wallet-transactions { margin: 6px 0 0; }
+/* ── 取引履歴（1件ずつ短いカードにして、日付でまとめる） ── */
+.tx-card {
+  padding: 16px 12px 4px;
+  background: rgba(233, 227, 243, 0.96);
+}
+
+.tx-card-head { padding: 0 4px; color: var(--sub); font-size: 13px; }
+.tx-card #page_num1 { min-width: 60px; background: #fff; }
+#wallet-transactions { margin: 0; }
+
+.txh-full,
+.txh-pc { display: none !important; }
+.txh-sp { display: inline; }
+
+/* スクロールしても、いま見ている日付を上に残す */
+.txh-day {
+  display: block;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: 12px -12px 8px;
+  padding: 6px 16px;
+  background: #cdbbe8;
+  color: #2a1250;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* 上に出ている日付とは別の日。日付の帯は、重なったとき下の日付が透けないように色で薄くする */
+.txh-day { transition: background-color 0.2s, color 0.2s; }
+.txh-day.is-other-day { background: #ddd2ed; color: #8b7fa3; }
+.txh-card { transition: opacity 0.2s; }
+.txh-card.is-other-day { opacity: 0.5; }
 
 .txh-card {
-  margin: 0;
-  padding: 16px 0;
+  margin: 0 0 8px;
+  padding: 12px;
   border: 0;
-  border-top: 1px solid var(--line);
-  border-radius: 0;
-  background: none;
+  border-radius: 16px;
+  background: #fff;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
-/* 種別・日時・詳細ボタン（スクリプトが style 属性で指定しているので !important を使う） */
-.txh-card > div:first-child > span:first-child {
-  border: 0 !important;
-  background: #efe6f8 !important;
-  color: #6a14a8 !important;
-  font-size: 12px !important;
-  letter-spacing: 0 !important;
+.txh-sum {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  column-gap: 10px;
 }
 
-.txh-card[style*="rgb(224, 80, 128)"] > div:first-child > span:first-child {
-  background: #fde8ef !important;
-  color: #b02358 !important;
+.txh-sum-row {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
-.txh-card[style*="rgb(32, 192, 96)"] > div:first-child > span:first-child {
-  background: #e0f6e8 !important;
-  color: #0d7a3a !important;
+.txh-sum-icon {
+  grid-row: span 2;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #efe6f8;
+  color: #6a14a8;
+  font-size: 15px;
+  line-height: 36px;
+  text-align: center;
 }
 
-.txh-card > div:first-child > span:nth-child(2) {
-  order: 1;
-  flex: 1 0 100%; /* 種別名が長くても折り返さないように、日時は次の行に出す */
-  color: var(--sub) !important;
-  font-size: 12px !important;
-  font-weight: 500 !important;
-  letter-spacing: 0 !important;
+.is-out .txh-sum-icon { background: #fde8ef; font-size: 19px; }
+.is-in .txh-sum-icon { background: #e0f6e8; font-size: 19px; }
+
+.txh-sum-title {
+  align-self: flex-start;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
 }
 
-.txh-card > div:nth-child(2) { display: none; }
+.txh-sum-amounts {
+  min-width: 0;
+  font-size: 13px;
+  line-height: 22px;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
 
-.txh-card .button-txinfo {
-  min-height: 34px;
-  padding: 0 12px !important;
+.txh-sum-amounts > span { display: block; }
+.txh-sum-amounts b { font-size: 17px; font-variant-numeric: tabular-nums; }
+.is-out .txh-sum-title,
+.is-out .txh-sum-amounts { color: #b02358; }
+.is-in .txh-sum-title,
+.is-in .txh-sum-amounts { color: #0d7a3a; }
+
+/* 見た目は小さく、押せる範囲は広くする */
+.txh-sum button {
+  min-height: 40px;
+  margin: -4px 0 -8px;
+  padding: 0;
   border: 0;
-  border-radius: 12px;
+  background: none;
+  color: var(--sub);
+  font-family: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.txh-sum-addr {
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: #c9c3d6;
+  text-underline-offset: 3px;
+}
+
+.txh-sum-info b { margin-left: 8px; color: #6a14a8; font-weight: 600; }
+
+.txh-msg {
+  margin-top: 10px !important;
+  padding: 8px 12px !important;
+  border-radius: 10px;
   background: var(--field);
-  box-shadow: none;
-  color: var(--ink);
-  font-size: 0 !important;
-}
-
-.txh-card .button-txinfo i { display: none; }
-.txh-card .button-txinfo::after { content: "詳細 ›"; font-size: 13px; font-weight: 600; }
-
-.txh-card > .copy_container {
-  margin-bottom: 0 !important;
   color: var(--ink) !important;
-  font-size: 12px !important;
-  line-height: 1.45 !important;
+  font-family: inherit !important;
+  font-size: 14px !important;
+  overflow-wrap: anywhere;
 }
 
-.txh-card > .copy_container > span:first-child { color: var(--sub) !important; }
-.txh-card > .copy_container > span:nth-child(2) { flex: 1; }
-.txh-card .copy_bt { height: 18px; margin-right: -10px; opacity: 0.6; }
+.txh-inner-item [data-addr] { text-decoration: underline; text-underline-offset: 3px; }
 
 #wallet-transactions.loading { opacity: 0.4; }
 
@@ -625,8 +692,7 @@ button.accountInfo::after { content: " ›"; }
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 12px 0 14px;
-  border-top: 1px solid var(--line);
+  padding: 8px 0 12px;
 }
 
 #tx-pager button {
@@ -666,7 +732,7 @@ button.accountInfo::after { content: " ›"; }
   color: var(--ink);
 }
 
-.txh-accordion-btn { min-height: 44px; border-radius: 12px; }
+.txh-accordion-btn { min-height: 44px; margin-top: 10px; border-radius: 12px; }
 .txh-inner-list { padding-left: 0; border-left: 0; }
 
 .txh-card img,
@@ -812,7 +878,7 @@ button.accountInfo::after { content: " ›"; }
 @media (hover: none) {
   .txh-card:hover {
     transform: none;
-    background: none;
+    background: #fff;
     box-shadow: none;
   }
 
@@ -826,4 +892,7 @@ button.accountInfo::after { content: " ›"; }
   #m_ns_bar .btn-gradient-radius { font-size: 10px; }
   #js-show-popup_MsigTree::after { font-size: 10px; }
   .xym-amount { font-size: 28px; }
+  .txh-sum { grid-template-columns: 28px minmax(0, 1fr); column-gap: 8px; }
+  .txh-sum .txh-sum-icon { width: 28px; height: 28px; font-size: 15px; line-height: 28px; }
+  .txh-sum button { font-size: 12px; }
 }
