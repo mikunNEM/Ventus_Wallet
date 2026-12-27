@@ -582,12 +582,6 @@ button.accountInfo::after { content: " ›"; }
   font-weight: 700;
 }
 
-/* 上に出ている日付とは別の日。日付の帯は、重なったとき下の日付が透けないように色で薄くする */
-.txh-day { transition: background-color 0.2s, color 0.2s; }
-.txh-day.is-other-day { background: #ddd2ed; color: #8b7fa3; }
-.txh-card { transition: opacity 0.2s; }
-.txh-card.is-other-day { opacity: 0.5; }
-
 .txh-card {
   margin: 0 0 8px;
   padding: 12px;

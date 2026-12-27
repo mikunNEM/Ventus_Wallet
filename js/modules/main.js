@@ -1424,31 +1424,6 @@ document.getElementById('wallet-transactions')?.addEventListener('click', (e) =>
     if (addr && mobileCss && window.matchMedia(mobileCss.media).matches) showAddresses([['アドレス', addr]]);
 });
 
-// スマホ: 上に残っている日付とは別の日の、日付とカードを薄くする
-let otherDayTimer = 0;
-function markOtherDays() {
-    otherDayTimer = 0;
-    const list = document.getElementById('wallet-transactions');
-    const scroller = list?.closest('.wrapper');
-    if (!scroller) return;
-    const top = scroller.getBoundingClientRect().top + 1;
-    const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 4;
-    let current = null; // 上に残っている日付。履歴の手前と一番下では、どれも薄くしない
-    if (!atEnd) {
-        for (const day of list.querySelectorAll('.txh-day')) {
-            if (day.offsetParent && day.getBoundingClientRect().top <= top) current = day;
-        }
-    }
-    let day = null;
-    for (const el of list.children) {
-        if (el.classList.contains('txh-day')) day = el;
-        el.classList.toggle('is-other-day', !!current && day !== current);
-    }
-}
-document.addEventListener('scroll', () => {
-    otherDayTimer ||= requestAnimationFrame(markOtherDays);
-}, { capture: true, passive: true });
-
 let txRenderId = 0; // 表示中に次の表示が始まったら、古い方を止める
 
 const TX_PAGE_SIZE = 15;
