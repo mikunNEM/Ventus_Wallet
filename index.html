@@ -189,7 +189,7 @@
         <!-- <a href="https://bit.ly/41uG3VR" target="_blank"><p style="text-align:right"><b>📖SYMBOLタウンリスト　</b></p></a> -->
         <div class="textfiled-wrapper">
           <div>宛<span class="label-gap">　　</span>先</div>
-          <input type="text" id="form-addr" class="textfiled" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="　　　　　　 address   or   namespace" />
+          <input type="text" id="form-addr" class="textfiled" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="address   or   namespace" />
         </div>
 
         <div class="textfiled-wrapper">
@@ -2260,6 +2260,8 @@
     const input_msig = document.getElementById('upload-file_msig');
     const input_re = document.getElementById('upload-file_re');
 
+    // CSVの種類（type）は端末によって違う（Androidでは text/comma-separated-values など）ので、名前でも判定する
+    const isCsvFile = (f) => f.type === 'text/csv' || /\.csv$/i.test(f.name);
     const reader = new FileReader();
     let address1 = [], address2 = [], amount1 = [], mosaic1 = [], message1 = [];
     let file, file1;
@@ -2269,8 +2271,9 @@
       let f = $(this).prop('files')?.[0];
       if (!f) return;
       $('p1').text(f ? f.name : '選択されていません');
-      address1.length = 0;
-      address2.length = 0;
+      // 前に選んだファイルの内容を残さない（数量を省いた行に、前の数量が使われてしまう）
+      for (const list of [address1, address2, amount1, mosaic1, message1]) list.length = 0;
+      window._agg_address1 = [];
       csv_check_agg = document.getElementById('csv_check_agg').checked;
       csv_check_msig = document.getElementById('csv_check_msig').checked;
       csv_check_re = document.getElementById('csv_check_re').checked;
@@ -2278,7 +2281,7 @@
 
     input_agg.addEventListener('change', (e) => {
       file1 = e.target.files[0];
-      if (!file1 || file1.type !== 'text/csv') return;
+      if (!file1 || !isCsvFile(file1)) return;
       reader.onload = () => {
         const arrays = { address1, amount1, mosaic1, message1 };
         const rows = parseCSV(reader.result, arrays);
@@ -2301,7 +2304,7 @@
 
     input_msig.addEventListener('change', (e) => {
       file1 = e.target.files[0];
-      if (!file1 || file1.type !== 'text/csv') return;
+      if (!file1 || !isCsvFile(file1)) return;
       reader.onload = () => {
         const arrays = { address1, amount1, mosaic1, message1 };
         const rows = parseCSV(reader.result, arrays);
@@ -2317,7 +2320,7 @@
 
     input_re.addEventListener('change', (e) => {
       file1 = e.target.files[0];
-      if (!file1 || file1.type !== 'text/csv') return;
+      if (!file1 || !isCsvFile(file1)) return;
       reader.onload = () => {
         const arrays = { address1, amount1, mosaic1, message1 };
         const rows = parseCSV(reader.result, arrays);

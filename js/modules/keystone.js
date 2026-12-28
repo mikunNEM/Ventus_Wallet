@@ -1,13 +1,16 @@
 /**
- * keystone.js - KeyStone（モバイルウォレット。利用者向けの表示名は Kusabit）連携。対応するのは送金のみ
+ * keystone.js - KeyStone（モバイルウォレット。利用者向けの表示名は Kusabit）連携。対応するのは一人の署名で済む取引
+ *
+ * 2人以上の承認が必要な取引（アグリゲートボンデッドとハッシュロック）は、署名後のハッシュの求め方が
+ * 未対応なので止めている。連署とメッセージの暗号化・復号は、KeyStone に機能がない。
  *
  * KeyStone のアプリ内ブラウザには window.SSS がなく window.catapult がある。
- * 既存コードは window.SSS を参照するので、送金に必要な分を window.SSS として用意する。
+ * 既存コードは window.SSS を参照するので、署名に必要な分を window.SSS として用意する。
  */
 
 import { facade, sdkCore, sdkSymbol } from './config.js';
 
-const TRANSFER_TYPE = 0x4154;
+const UNSUPPORTED_TYPES = [0x4241, 0x4148]; // アグリゲートボンデッド、ハッシュロック
 const SIGN_TIMEOUT_MS = 180_000; // 確認画面の返事を待つ上限
 const WATCH_INTERVAL_MS = 500;   // アカウントの変化を確かめる間隔（変化の通知はないので見比べる）
 
@@ -52,12 +55,12 @@ function requestSign(api, unsignedHex) {
 const withoutSignature = (hex) => hex.slice(0, 16) + hex.slice(16 + 128);
 
 function unsupported(name) {
-    return () => { throw new Error(`Kusabitでは${name}に対応していません。送金のみ利用できます。`); };
+    return () => { throw new Error(`Kusabitでは${name}に対応していません。`); };
 }
 
-async function signTransfer(api, unsignedHex) {
+async function signTransaction(api, unsignedHex) {
     const unsigned = sdkSymbol.models.TransactionFactory.deserialize(sdkCore.utils.hexToUint8(unsignedHex));
-    if (unsigned.type.value !== TRANSFER_TYPE) unsupported('この操作')();
+    if (UNSUPPORTED_TYPES.includes(unsigned.type.value)) unsupported('、2人以上の承認が必要な取引')();
 
     const network = await api.getCurrentNetwork();
     if (network.type !== facade.network.identifier) {
@@ -96,7 +99,7 @@ export async function setupKeyStone() {
             activePublicKey: account.publicKey,
             activeName: account.name,
             setTransactionByPayload: (hex) => { pendingHex = hex; },
-            requestSign: () => signTransfer(api, pendingHex),
+            requestSign: () => signTransaction(api, pendingHex),
             requestSignCosignatureTransaction: unsupported('連署'),
             setMessage: unsupported('メッセージの暗号化'),
             setEncryptedMessage: unsupported('メッセージの復号'),

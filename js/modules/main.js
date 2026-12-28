@@ -2562,6 +2562,7 @@ async function handleSSS_agg(activeAddress) {
         if (popup && !popup.classList.contains('is-show')) popup.classList.add('is-show');
 
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[handleSSS_agg]', e);
         Swal.fire({ title: '送信失敗', text: e.message, icon: 'error' });
     }
@@ -2615,6 +2616,7 @@ async function Onclick_mosaic(activeAddress) {
         await signAndAnnounce(aggregateTx);
         Swal.fire({ title: 'モザイク作成を送信しました！', icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[Onclick_mosaic]', e);
         Swal.fire({ title: 'モザイク作成失敗', text: e.message, icon: 'error' });
     }
@@ -2651,6 +2653,7 @@ async function mosaic_supply() {
         await signAndAnnounce(tx);
         Swal.fire({ title: '供給量変更を送信しました！', icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[mosaic_supply]', e);
         Swal.fire({ title: '供給量変更失敗', text: e.message, icon: 'error' });
     }
@@ -2718,6 +2721,7 @@ async function revoke_mosaic(activeAddress) {
             Swal.fire({ title: 'モザイク一括回収を送信しました！', icon: 'success' });
         }
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[revoke_mosaic]', e);
         Swal.fire({ title: 'モザイク回収失敗', text: e.message, icon: 'error' });
     }
@@ -2775,6 +2779,7 @@ async function Onclick_Namespace() {
         await signAndAnnounce(tx);
         Swal.fire({ title: 'ネームスペース登録を送信しました！', icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[Onclick_Namespace]', e);
         Swal.fire({ title: 'ネームスペース登録失敗', text: e.message, icon: 'error' });
     }
@@ -2937,6 +2942,7 @@ async function Onclick_subNamespace() {
         await signAndAnnounce(tx);
         Swal.fire({ title: 'サブネームスペース登録を送信しました！', icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[Onclick_subNamespace]', e);
         Swal.fire({ title: 'サブネームスペース登録失敗', text: e.message, icon: 'error' });
     }
@@ -3046,6 +3052,7 @@ async function alias_Link() {
         await signAndAnnounce(tx);
         Swal.fire({ title: `エイリアスリンク（${action}）を送信しました！`, icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[alias_Link]', e);
         Swal.fire({ title: 'エイリアスリンク失敗', text: e.message, icon: 'error' });
 
@@ -3111,6 +3118,7 @@ async function Metadata(activeAddress) {
         await signAndAnnounce(aggregateTx);
         Swal.fire({ title: 'メタデータ登録を送信しました！', icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[Metadata]', e);
         Swal.fire({ title: 'メタデータ登録失敗', text: e.message, icon: 'error' });
     }
@@ -3495,6 +3503,7 @@ async function handleSSS_multisig(activeAddress) {
             Swal.fire({ title: 'マルチシグ転送を送信しました！', text: '連署者の署名を待っています。', icon: 'success' });
         }
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[handleSSS_multisig]', e);
         Swal.fire({ title: 'マルチシグ転送失敗', text: e.message, icon: 'error' });
     }
@@ -3654,6 +3663,7 @@ export async function handleSSS_harvest(activeAddress) {
         Swal.fire({ title: '委任設定を送信しました！', text: 'ハーベスト開始まで少し時間がかかります。', icon: 'success' });
 
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[handleSSS_harvest]', e);
         Swal.fire({ title: '委任設定失敗', text: e.message, icon: 'error' });
     }
@@ -3923,6 +3933,7 @@ export async function handleSSS_harvest_msig(activeAddress) {
         });
 
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[handleSSS_harvest_msig]', e);
         Swal.fire({ title: '委任設定失敗', text: e.message, icon: 'error' });
     }

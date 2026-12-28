@@ -884,6 +884,10 @@ a.btn-style-link_5:hover{
   border: 1px solid black;
 }
 
+.textfiled::placeholder {
+  text-indent: 6.3em; /* 例の文字を欄の中央あたりに置く（スマホでは mobile.css で左寄せ） */
+}
+
 .textfiled2 {
   flex: 1;
   width: auto;

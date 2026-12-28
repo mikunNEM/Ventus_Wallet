@@ -493,7 +493,7 @@ button.accountInfo::after { content: " ›"; }
 .textfiled::placeholder {
   color: #7d7691;
   font-size: 15px;
-  text-indent: -6em; /* placeholder の先頭にある全角スペース6個分を戻す */
+  text-indent: 0;
 }
 
 #form-amount {
