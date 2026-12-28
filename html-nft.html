@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"></head>
+<body>
+<script>
+  // Mosaic Viewer が HTML形式のNFTを表示するための枠。
+  // Kusabit のアプリ内ブラウザは data: の枠を表示しないため、https のページに中身を渡して書き込む。
+  // sandbox なしで開かれると、NFTのプログラムが ventus-wallet.net として動いてしまうので、そのときは何もしない。
+  if (window.origin === 'null' && parent !== window) {
+    addEventListener('message', (e) => {
+      if (e.source !== parent || typeof e.data?.nftHtml !== 'string') return;
+      document.open();
+      document.write(e.data.nftHtml);
+      document.close();
+    });
+    parent.postMessage('html-nft-ready', '*');
+  }
+</script>
+</body>
+</html>

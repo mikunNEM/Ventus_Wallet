@@ -920,11 +920,29 @@
       dom.appendChild(tag);
     }
 
+    function decodeHtmlDataUrl(src) {
+      const comma = src.indexOf(',');
+      const body = src.slice(comma + 1);
+      if (!/;base64$/i.test(src.slice(0, comma))) return decodeURIComponent(body);
+      const bytes = Uint8Array.from(atob(body), c => c.charCodeAt(0));
+      const utf8 = new TextDecoder().decode(bytes);
+      const charset = utf8.slice(0, 1024).match(/<meta[^>]+charset=["']?([\w-]+)/i)?.[1];
+      try { return charset ? new TextDecoder(charset).decode(bytes) : utf8; } catch { return utf8; }
+    }
+
     function appendHtml(src, dom) {
+      const html = decodeHtmlDataUrl(src);
       const tag = document.createElement('iframe');
-      tag.src = src;
+      // allow-same-origin は付けない（NFTのプログラムから、このサイトのデータやウォレットに触れさせない）
+      tag.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads '
+        + 'allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation');
+      window.addEventListener('message', (e) => {
+        if (e.source === tag.contentWindow && e.data === 'html-nft-ready') e.source.postMessage({ nftHtml: html }, '*');
+      });
+      tag.src = './html-nft.html';
       tag.width = 600;
       tag.height = 700;
+      tag.style.maxWidth = '100%';
       tag.className = 'mosaic_img';
       dom.appendChild(tag);
     }
