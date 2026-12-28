@@ -137,7 +137,7 @@ import {
 } from './transactions.js';
 
 import { nftdrive, comsaNFT, comsaNCFT, ukraineNFT, nftCacheGet, nftCacheSet } from './nft.js';
-import { setupKeyStone } from './keystone.js';
+import { setupKeyStone, watchKeyStoneAccount } from './keystone.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // ユーティリティ（v2から移植、SDK非依存）
@@ -962,6 +962,7 @@ async function initAccountDisplay(accountData) {
             console.warn('[initAccountDisplay] owned mosaics fetch failed:', e);
         }
     }
+    if (activeAddr !== window.SSS?.activeAddress) return; // 待つ間にアカウントが切り替わった
     console.log('[initAccountDisplay] supplyMutable:', supplyMutableMosaics.map(m => m.name));
     console.log('[initAccountDisplay] revokable:', revokableMosaics.map(m => m.name));
 
@@ -1110,6 +1111,8 @@ async function getHarvests(pageSize, address) {
         )).catch(() => null)
     );
     const receiptsResults = await Promise.all(receiptPromises);
+
+    if (address !== window.SSS?.activeAddress) return; // 待つ間にアカウントが切り替わった
 
     // 表示：type=8515(HarvestFee) かつ自アドレス宛の合計
     for (let i = 0; i < blocks.length; i++) {
@@ -1999,14 +2002,20 @@ function scheduleRefresh(address, hash) {
     }, 1000);
 }
 
+async function loadAccount(address) {
+    const accountData = await getAccountInfo(address);
+    if (address === window.SSS?.activeAddress) await initAccountDisplay(accountData);
+}
+
 async function refreshAccountView(address, hash) {
     // 通知の直後はRESTにまだ反映されていないことがあるので、取得できるまで待つ（最大10秒）
-    for (let i = 0; hash && i < 10; i++) {
+    for (let i = 0; hash && i < 10 && address === window.SSS?.activeAddress; i++) {
         const res = await fetch(new URL(`/transactions/confirmed/${hash}`, NODE)).catch(() => null);
         if (res?.ok) break;
         await new Promise(r => setTimeout(r, 1000));
     }
-    await initAccountDisplay(await getAccountInfo(address));
+    await loadAccount(address);
+    if (address !== window.SSS?.activeAddress) return; // 待つ間にアカウントが切り替わった
     select_Page(); // 表示中のページのまま履歴を読み直す
     await showChainInfo();
     await updateMsigBadge(address);
@@ -2124,6 +2133,42 @@ async function main() {
         return;
     }
 
+    watchKeyStoneAccount(switchAccount);
+    await openAccount(activeAddress);
+}
+
+// Kusabitでアカウントが切り替わったとき、ページを読み直さずに新しいアカウントを表示する
+async function switchAccount(account) {
+    const dom_account_name = document.getElementById('account_name');
+    if (!account) {
+        dom_account_name.innerHTML = `<font color="gray">ウォレット未接続</font>`;
+        showNotice('Kusabitとの接続が解除されました');
+        return;
+    }
+    if (account.networkType !== networkType) {
+        location.reload(); // ノードの選び直しから必要
+        return;
+    }
+
+    // 前のアカウントの表示を残さない。数量は、別のモザイクを同じ数量で送らないように消す
+    clearTimeout(refreshTimer);
+    sentForm = null;
+    for (const id of ['wallet-addr', 'wallet-xym', 'aInfo-addr', 'aInfo-pubkey', 'importance', 'hv_status', 'hv_node', 'wallet-transactions']) setHTML(id, '');
+    for (const el of document.querySelectorAll('.form-mosaic_ID, .mosaic_ID2')) el.innerHTML = '';
+    for (const id of ['form-amount', 'form-amount2']) {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    }
+    document.getElementById('popup')?.classList.remove('is-show');
+    document.getElementById('page_num1').value = 1;
+
+    dom_account_name.innerHTML = `<font color="${networkType === 104 ? '#ff00ff' : '#ff8c00'}">${escapeHtml(account.name)}</font>`;
+    showNotice('アカウントが切り替わりました', account.name);
+    await openAccount(account.address);
+}
+
+// アカウントに関わる表示・ボタン・通知を用意する
+async function openAccount(activeAddress) {
     // グローバル関数として公開（HTML の onclick から呼び出せるように）
     window.Onclick_Copy = Onclick_Copy;
     window.transaction_info = transaction_info;
@@ -2208,7 +2253,7 @@ async function main() {
 
     // ① 急ぐもの: 残高と送金フォーム・取引履歴・チェーン情報・アカウント種別を同時に読む
     const failed = (name) => (e) => console.error(`[main] ${name}の読み込みに失敗:`, e);
-    const account = getAccountInfo(activeAddress).then(initAccountDisplay).catch(failed('アカウント'));
+    const account = refreshQueue.then(() => loadAccount(activeAddress)).catch(failed('アカウント')); // 前のアカウントの表示中なら、終わってから
     refreshQueue = account; // 読み込み中に承認が届いたら、終わってから更新する
     showChainInfo().catch(failed('チェーン情報'));
     updateMsigBadge(activeAddress);
@@ -2429,6 +2474,7 @@ async function handleSSS(activeAddress) {
         console.log('[handleSSS] 送信成功:', signedPayload);
         // 送信成功通知はユニコーンポップアップに任せる（Swal は二重になるため省略）
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[handleSSS] エラー詳細:', e?.name, e?.message, e);
         Swal.fire({ title: '送信失敗', text: e?.message ?? String(e), icon: 'error' });
     }
@@ -3478,6 +3524,7 @@ async function handleSSS_dona(activeAddress) {
         document.getElementById('js-popup_dona')?.classList.remove('is-show'); // 承認後にリロードしないので、ここで閉じる
         Swal.fire({ title: 'ご支援ありがとうございます！🎉', icon: 'success' });
     } catch (e) {
+        if (e?.name === 'UserRejected') return; // 自分でやめたので、何も出さない
         console.error('[handleSSS_dona]', e);
         Swal.fire({ title: '送信失敗', text: e.message, icon: 'error' });
     }
@@ -4112,6 +4159,8 @@ async function updateMsigBadge(addr) {
     } catch (e) {
         console.warn('[updateMsigBadge] fetch failed (probably 404 = 非マルチシグ):', e.message);
     }
+
+    if (addr !== window.SSS?.activeAddress) return; // 待つ間にアカウントが切り替わった
 
     const msig    = data?.multisig;
     const isMsig  = (msig?.cosignatoryAddresses?.length ?? 0) > 0;
