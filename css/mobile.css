@@ -300,7 +300,21 @@ h2,
   color: #fff !important; /* index.html の style 属性（青）を上書き */
 }
 
-.account-card h2 { order: 1; }
+/* 上段: 左に「アクティブアカウント」、右に詳細を開くボタン */
+.account-card h2 {
+  order: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.account-card h2::before {
+  content: "アクティブアカウント";
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 600;
+}
 
 button.accountInfo {
   padding: 0;
@@ -316,8 +330,8 @@ button.accountInfo::after { content: " ›"; }
   order: 2;
   position: static;
   font-family: inherit;
-  font-size: 17px;
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
   text-shadow: none;
   overflow-wrap: anywhere;
 }
@@ -325,7 +339,7 @@ button.accountInfo::after { content: " ›"; }
 #account_name font { color: #fff; }
 
 .account-card #multisig_account {
-  order: 3;
+  order: 4;
   min-height: 0 !important;
 }
 
@@ -337,7 +351,7 @@ button.accountInfo::after { content: " ›"; }
 }
 
 #wallet-xym {
-  order: 4;
+  order: 5;
   margin-top: 18px;
   font-weight: 700;
   line-height: 1.2;
@@ -364,9 +378,11 @@ button.accountInfo::after { content: " ›"; }
   font-variant-numeric: tabular-nums;
 }
 
+.xym-frac { color: rgba(255, 255, 255, 0.72); font-size: 20px; letter-spacing: 0; }
+
 #wallet-addr {
-  order: 5;
-  margin-top: 14px;
+  order: 3;
+  margin-top: 2px;
   color: rgba(255, 255, 255, 0.86);
   font-size: 13px;
   line-height: 1.5;

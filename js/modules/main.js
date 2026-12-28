@@ -595,8 +595,9 @@ async function initAccountDisplay(accountData) {
     // XYM残高表示
     const xymMosaic = accountData.mosaics?.find(m => m.id.toUpperCase() === XYM_ID.toUpperCase());
     if (xymMosaic) {
+        const [xymInt, xymFrac] = (Number(xymMosaic.amount) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 }).split('.');
         setHTML('wallet-xym',
-            `<i><span class="xym-label">XYM Balance : </span><span class="xym-amount">${(Number(xymMosaic.amount) / 1e6).toLocaleString(undefined, { maximumFractionDigits: 6 })}</span>　</i>`);
+            `<i><span class="xym-label">XYM Balance : </span><span class="xym-amount">${xymInt}${xymFrac ? `<span class="xym-frac">.${xymFrac}</span>` : ''}</span>　</i>`);
     }
 
     // ── モザイクセレクトボックス生成（Sendパネル）────────────────────────
