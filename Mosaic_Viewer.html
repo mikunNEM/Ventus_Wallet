@@ -576,6 +576,7 @@
     <!-- 検索カード -->
     <div class="search-card">
       <input type="text" id="addr" placeholder="Enter Symbol Address (N...)" autocomplete="off" />
+      <div id="addr-note" style="font-size: 0.8rem; color: var(--footer-color);"></div>
       <!-- アドレス履歴（アコーディオン） -->
       <div id="addr-history-wrap" style="display:none;">
         <span id="addr-history-label" onclick="toggleAddressHistory()">
@@ -1019,6 +1020,44 @@
 
     initApp();
     renderAddressHistory(); // localStorageの履歴を初期表示
+    fillWalletAddress();
+    window.addEventListener('SSSWindow', fillWalletAddress); // あとからSSSとリンクしたとき
+
+    // ─── ウォレット（Kusabit・SSS）のアドレスを入力欄に入れておく ────────────────
+
+    async function getWalletAddress() {
+      // どちらも window に後から用意されることがあるので、最大5秒待つ。SSSのリンクの要求はしない
+      for (let i = 0; i < 25 && !window.catapult && !window.SSS?.activeAddress; i++) {
+        await new Promise(resolve => setTimeout(resolve, 200));
+      }
+      const api = window.catapult;
+      if (!api) return window.SSS?.activeAddress;
+
+      // 許可済みならそのまま取れる。取れないときだけ許可画面を出す
+      // Kusabit は Promise でなく値をその場で返す（未許可ならその場でエラー）ので、.catch() は使わない
+      try {
+        const account = await api.getActiveAccount();
+        if (account?.address) return account.address;
+      } catch { /* 未許可 */ }
+      await api.requestPermissions();
+      return (await api.getActiveAccount())?.address;
+    }
+
+    async function fillWalletAddress() {
+      const note = document.getElementById('addr-note');
+      try {
+        const address = await getWalletAddress();
+        const input = document.getElementById('addr');
+        note.textContent = '';
+        if (!address || input.value) return; // 待つ間に入力された内容は上書きしない
+        if (/^N[A-Z2-7]{38}$/.test(address)) input.value = address;
+        else note.textContent = 'ウォレットのアドレスがメインネットではないため、入力していません。';
+      } catch (e) {
+        // 許可されなくても、手入力で使える
+        console.log('[fillWalletAddress]', e);
+        note.textContent = `Kusabitのアドレスを取得できませんでした（${e?.message ?? e}）`;
+      }
+    }
 
     // ─── NGリスト（NFTDrive ブラックリスト）─────────────────────────────────────
 
