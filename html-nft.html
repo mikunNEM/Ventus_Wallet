@@ -7,9 +7,17 @@
   // Kusabit のアプリ内ブラウザは data: の枠を表示しないため、https のページに中身を渡して書き込む。
   // sandbox なしで開かれると、NFTのプログラムが ventus-wallet.net として動いてしまうので、そのときは何もしない。
   if (window.origin === 'null' && parent !== window) {
+    // 別サイトへのリンクは新しいタブで開く（X などは枠の中では開けず、ページごとの移動は sandbox で止めている）
+    const openLinkInNewTab = (e) => {
+      const a = e.target.closest?.('a[href], area[href]');
+      if (!a || !/^(https?:)?\/\//i.test(a.getAttribute('href').trim())) return;
+      const target = a.target || document.querySelector('base[target]')?.target || '';
+      if (/^(|_self|_top|_parent)$/i.test(target)) a.target = '_blank';
+    };
     addEventListener('message', (e) => {
       if (e.source !== parent || typeof e.data?.nftHtml !== 'string') return;
       document.open();
+      document.addEventListener('click', openLinkInNewTab, true); // open() で消えるので、その後に付ける
       document.write(e.data.nftHtml);
       document.close();
     });

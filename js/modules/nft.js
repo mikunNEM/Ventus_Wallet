@@ -290,8 +290,9 @@ function appendHtml(src, dom) {
     const html = decodeHtmlDataUrl(src);
     const tag = document.createElement('iframe');
     // allow-same-origin は付けない（NFTのプログラムから、このサイトのデータやウォレットに触れさせない）
+    // allow-top-navigation も付けない（NFTから、このページごと偽サイトなどへ移動させない）
     tag.setAttribute('sandbox', 'allow-scripts allow-forms allow-modals allow-pointer-lock allow-downloads '
-        + 'allow-popups allow-popups-to-escape-sandbox allow-top-navigation-by-user-activation');
+        + 'allow-popups allow-popups-to-escape-sandbox');
     window.addEventListener('message', (e) => {
         if (e.source && e.source === tag.contentWindow && e.data === 'html-nft-ready') e.source.postMessage({ nftHtml: html }, '*');
     });
